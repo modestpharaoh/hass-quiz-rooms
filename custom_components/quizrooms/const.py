@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "quizrooms"
-VERSION = "1.1.1"
+VERSION = "1.2.0"
 
 # Config & Options keys
 CONF_ALLOW_EXTERNAL_ACCESS = "allow_external_access"
@@ -175,12 +175,30 @@ THEME_LIGHT = "light"
 THEME_DARK = "dark"
 ALLOWED_THEMES = (THEME_AUTO, THEME_LIGHT, THEME_DARK)
 
-# Services
-SERVICE_TV_SET_MODE = "tv_set_mode"
+# Services (Home Assistant Actions)
+SERVICE_CONTROL_ROOM = "control_room"
 SERVICE_OPEN_TV_DASHBOARD = "open_tv_dashboard"
-SERVICE_CLOSE_ROOM = "close_room"
-SERVICE_PAUSE_ROOM = "pause_room"
-SERVICE_RELOAD_PACKS = "reload_packs"
+SERVICE_TRIGGER_STAGE_CUE = "trigger_stage_cue"
+SERVICE_GET_ACTIVE_ROOMS = "get_active_rooms"
+SERVICE_GET_PACKS = "get_packs"
+SERVICE_CREATE_ROOM = "create_room"
+
+ALLOWED_ROOM_CONTROL_ACTIONS = (
+    "start",
+    "pause",
+    "resume",
+    "toggle_pause",
+    "next_step",
+    "play_again",
+    "close",
+)
+ALLOWED_STAGE_CUES = (
+    "amber_countdown",
+    "reveal_green",
+    "reveal_red",
+    "test_speaker",
+    "restore_lights",
+)
 
 # Pack importer limits & media allowlist
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024        # 25 MB
@@ -218,4 +236,4 @@ ROOM_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 ROOM_CODE_LENGTH = 4
 
 # Entity platforms
-PLATFORMS = ("number", "sensor")
+PLATFORMS = ("number", "sensor", "binary_sensor", "switch", "select", "button")

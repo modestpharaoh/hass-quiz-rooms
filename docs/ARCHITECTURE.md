@@ -22,9 +22,8 @@ flowchart TD
         CF["ConfigFlow & OptionsFlow\n(config_flow.py)"]
         INIT["Integration Entrypoint\n(__init__.py)"]
         DEV["Service Device: QuizRooms"]
-        NUM["number.quizrooms_max_rooms\n(RestoreEntity)"]
-        SENS["sensor.quizrooms_active_games\nsensor.quizrooms_active_players"]
-        SVC["HA Services\ntv_set_mode | open_tv_dashboard\nclose_room | pause_room | reload_packs"]
+        NUM["18 Native HA Entities\nnumber | sensor | binary_sensor\nswitch | select | button"]
+        SVC["HA Actions (6)\ncontrol_room | open_tv_dashboard | trigger_stage_cue\nget_active_rooms | get_packs | create_room"]
         BUS["HA Event Bus (LAN-Only)\nquizrooms_phase_changed\nquizrooms_finale"]
         ER["Entity Registry & States"]
     end
@@ -57,7 +56,6 @@ flowchart TD
     INIT --> COORD
     INIT --> SVC
     DEV --- NUM
-    DEV --- SENS
     COORD --> ENG
     COORD --> PACKS
     COORD --> AVT
@@ -65,7 +63,6 @@ flowchart TD
     COORD --> BUS
     COORD --> STAGE
     COORD --> NUM
-    COORD --> SENS
     ENG --> NORM
     ENG --> PACKS
     ENG --> AVT
@@ -91,18 +88,18 @@ flowchart TD
 
 | Module | File | Responsibility |
 | --- | --- | --- |
-| **Entrypoint** | `custom_components/quizrooms/__init__.py` | Sets up `QuizRoomsCoordinator`, registers HTTP/WS views once, registers custom sidebar icon (`quizrooms:logo`) and Admin Sidebar Panel (`?v=VERSION`), registers HA services, binds dynamic `OptionsFlow` listener, and forwards `number` & `sensor` platforms. |
-| **Coordinator** | `custom_components/quizrooms/coordinator.py` | Owns live runtime state, multiplexed WebSocket client registry (`set[WSClient]`), per-room question countdown `asyncio.Task` timers, tracked auto-reveal & Kids auto-advance (`3.2s`) tasks (cancelled on pause/close), 60-second TTL cleanup loop, `TVState` synchronization, entity change callbacks, and executor offloading (`async_run_in_executor`). |
+| **Entrypoint** | `custom_components/quizrooms/__init__.py` | Sets up `QuizRoomsCoordinator`, registers HTTP/WS views once, registers custom sidebar icon (`quizrooms:logo`) and Admin Sidebar Panel (`?v=VERSION&k=TOKEN`), registers 6 streamlined HA actions (`control_room`, `open_tv_dashboard`, `trigger_stage_cue`, `get_active_rooms`, `get_packs`, `create_room`), binds dynamic `OptionsFlow` listener, and forwards all 6 entity platforms (`number`, `sensor`, `binary_sensor`, `switch`, `select`, `button`). |
+| **Coordinator** | `custom_components/quizrooms/coordinator.py` | Owns live runtime state, multiplexed WebSocket client registry (`set[WSClient]`), per-room question countdown `asyncio.Task` timers, tracked auto-reveal, Early Learner auto-advance (`3.2s`), & Stage Overview auto-return tasks (cancelled cleanly on pause/disarm/close/shutdown), 60-second TTL cleanup loop, `TVState` & `stage_room_code` synchronization, entity change callbacks, and executor offloading (`async_run_in_executor`). |
 | **Game Engine** | `custom_components/quizrooms/engine.py` | Pure domain engine: room creation, 1-room-per-browser enforcement, globally unique preset avatar reservation, difficulty filtering, question snapshotting (including lockstep shuffling of `choices`, `choice_media_ids`, and `choice_colors`), 1–N one-time confidence wager pool, blind Final Bonus Round (`PHASE_BONUS_WAGER`), **Early Learner Mode** (`kids_mode`, `wager_mode="none"`, untimed `timer_seconds=0`, Star `+1`/`0` scoring, server-side `try_again` without answer leakage, and joyful All-Star finale awards), answer evaluation, duplicate-answer rejection, host overrides, leaderboards, finale awards, and anti-leakage state serialization with redacted public player IDs (`plr_<12-hex>`). |
 | **Data Models** | `custom_components/quizrooms/models.py` | Typed dataclasses (`Pack`, `Question`, `SnapshotQuestion`, `MediaAsset`, `RoomSettings`, `Room`, `Player`, `PlayerSubmission`). |
-| **Pack Registry & Importer** | `custom_components/quizrooms/packs.py` | Loads built-in (`packs/`, 48 packs / 3,348 questions including 11 Early Learner packs / 284 questions) and custom (`<config>/quizrooms/packs/`) packs, maps question media, per-choice `choice_images`, and covers to salted opaque SHA-256 IDs, pins active room media bytes (including `choice_media_ids`) in memory (pruned on room close/shutdown), and securely validates/extracts `.json` and `.zip` uploads. |
+| **Pack Registry & Importer** | `custom_components/quizrooms/packs.py` | Loads built-in (`packs/`, 61 packs / 4,299 questions including 24 Early Learner packs / 1,235 questions) and custom (`<config>/quizrooms/packs/`) packs, maps question media, per-choice `choice_images`, and covers to salted opaque SHA-256 IDs, pins active room media bytes (including `choice_media_ids`) in memory (pruned immediately on Finale, room close, and shutdown), and securely validates/extracts `.json` and `.zip` uploads. |
 | **Normalization** | `custom_components/quizrooms/normalization.py` | Latin + Arabic text normalization (Tashkeel/Tatweel stripping, Alef/Teh Marbuta/Alef Maksura folding, Eastern Arabic/Persian digit conversion, article stripping), Levenshtein + `SequenceMatcher` fuzzy matching, canonical duplicate keys, and Arabic-aware `starts_with` prefix matching. |
 | **Avatars** | `custom_components/quizrooms/avatars.py` | Serves 20 bundled studio SVG avatars and validates/stores in-memory custom user photo uploads (bounded body check, magic-byte check for PNG/JPEG/WebP/GIF, max 256 KB, SVG rejected on user upload). |
 | **Network Guard** | `custom_components/quizrooms/network_guard.py` | Strict fail-closed LAN access policy with trusted reverse-proxy `X-Forwarded-For` walking, Cloudflare Tunnel (`CF-Connecting-IP`) / Nabu Casa (`X-Hass-Source`) remote detection, and custom CIDR whitelist support. |
 | **Smart TV Launcher** | `custom_components/quizrooms/tv_launcher.py` | Discovers connected supported Smart TV `media_player` entities via HA Entity Registry (`webostv`, `androidtv`, `androidtv_remote`, `samsungtv`, `samsungtv_smart`, `samsungtv_tizen`) and dispatches native URL-open commands with fallbacks. |
-| **Event Bus & Stage Director** | `custom_components/quizrooms/stage_effects.py` | Builds privacy-safe `quizrooms_phase_changed` & `quizrooms_finale` event payloads, discovers connected `light.*` / `media_player.*` / `tts.*` entities, runs non-blocking RGB/dimmer light presets with pre-game scene snapshot & restoration, and dispatches sanitized multilingual TTS announcements (`auto`, `en`, `ar`, `de`, `fr`, `es`, `pt` + Piper voice/locale mapping & optional predefined volume) — strictly gated on LAN-Only mode. |
-| **HTTP & WS Views** | `custom_components/quizrooms/views.py` | Implements all `HomeAssistantView` endpoints, CSWSH-guarded WebSocket routing (`WSClient`), immutable 1-year `Cache-Control` for `?v=` versioned static assets, strict sandbox CSP headers for media/avatars, bundled `qrcode.js` + `admin-panel.js` delivery, and Admin APIs (`/api/admin/state`, `/api/admin/stage`, `/api/admin/packs/import`, `/api/admin/packs/{id}/preview`, `/api/admin/open_tv`, etc.). |
-| **HA Entities** | `number.py`, `sensor.py` | Exposes `number.quizrooms_max_rooms`, `sensor.quizrooms_active_games`, and `sensor.quizrooms_active_players` grouped under a single Home Assistant `DeviceEntryType.SERVICE` device. |
+| **Event Bus & Stage Director** | `custom_components/quizrooms/stage_effects.py` | Builds privacy-safe `quizrooms_phase_changed` & `quizrooms_finale` event payloads, discovers connected `light.*` / `media_player.*` / `tts.*` entities, runs non-blocking RGB/dimmer light presets with pre-game scene snapshot & restoration, and dispatches sanitized multilingual TTS announcements (`auto`, `en`, `ar`, `de`, `fr`, `es`, `pt` + independent `speaker_read_qa` + Piper voice/locale mapping & optional predefined volume) — strictly gated on LAN-Only mode and explicit admin room arming (`stage_room_code`). |
+| **HTTP & WS Views** | `custom_components/quizrooms/views.py` | Implements all `HomeAssistantView` endpoints, CSWSH-guarded WebSocket routing (`WSClient`) with per-socket flood rate limiting, capability-token protected sidebar JS assets, immutable 1-year `Cache-Control` for `?v=` versioned static assets, strict sandbox CSP headers for media/avatars, bundled `qrcode.js` + `admin-panel.js` delivery, and Admin APIs (`/api/admin/state`, `/api/admin/stage`, `/api/admin/packs/import`, `/api/admin/packs/{id}/preview`, `/api/admin/open_tv`, etc.). |
+| **HA Entities** | `number.py`, `sensor.py`, `binary_sensor.py`, `switch.py`, `select.py`, `button.py` | Exposes 18 reactive push entities grouped under a single `QuizRooms` `DeviceEntryType.SERVICE` device: `switch.quizrooms_stage_effects` (+ 3 `CONFIG` stage switches), `select.quizrooms_stage_room`, `select.quizrooms_tv_followed_room`, `select.quizrooms_tv_theme`, `select.quizrooms_stage_light_preset`, `select.quizrooms_stage_speaker_preset`, `binary_sensor.quizrooms_stage_active`, `sensor.quizrooms_active_games`, `sensor.quizrooms_active_players`, `sensor.quizrooms_installed_packs` (`DIAGNOSTIC`), `number.quizrooms_max_rooms`, `number.quizrooms_stage_auto_return_seconds`, `button.quizrooms_restore_stage_lights`, `button.quizrooms_close_all_rooms`, and `button.quizrooms_reload_packs`. |
 
 ---
 
@@ -208,7 +205,7 @@ sequenceDiagram
 ```
 
 ### Real-Time Payload & Client Performance Architecture
-- **Lean `lobby_update` Broadcasts (`broadcast_lobby_and_tv(include_packs=False)`):** Routine room lifecycle events (`create_room`, `join_room`, `leave_room`, `start_game`, `reveal`, `pause`, `close_room`, `subscribe_lobby`) broadcast only lightweight `lobby` and `avatars` state, omitting the ~25 KB `packs` summary array (which is sent once on `hello` / `bootstrap` and re-sent with `include_packs=True` only on pack import, delete, or `quizrooms.reload_packs`). Furthermore, `role == "tv"` sockets currently in `TV_MODE_FOLLOW` are skipped during `lobby_update` broadcasts so Smart TV CPUs never parse discarded lobby JSON mid-game.
+- **Lean `lobby_update` Broadcasts (`broadcast_lobby_and_tv(include_packs=False)`):** Routine room lifecycle events (`create_room`, `join_room`, `leave_room`, `start_game`, `reveal`, `pause`, `close_room`, `subscribe_lobby`) broadcast only lightweight `lobby` and `avatars` state, omitting the ~25 KB `packs` summary array (which is sent once on `hello` / `bootstrap` and re-sent with `include_packs=True` only on pack import, delete, or `button.quizrooms_reload_packs`). Furthermore, `role == "tv"` sockets currently in `TV_MODE_FOLLOW` are skipped during `lobby_update` broadcasts so Smart TV CPUs never parse discarded lobby JSON mid-game.
 - **WS-First Client Hydration & Fast Resume:** `/quizrooms/play` hydrates directly from the WebSocket `hello` snapshot (triggering `GET /quizrooms/api/public/bootstrap` only as an `800ms` fallback if WS setup lags) and listens to `visibilitychange` + `online` events (with a half-open NAT `ping` check) for instant wake-up after mobile screen lock. `/quizrooms/tv` uses `2.0s` HTTP fallback polling while disconnected and surfaces an `"HTTP Sync (WS Offline)"` badge after repeated WS failures.
 - **Immutable Versioned Asset Caching:** `QuizRoomsAssetsView` serves `?v=<VERSION>` static CSS, JS, SVG, and `.woff` font requests with `Cache-Control: public, max-age=31536000, immutable` (falling back to `public, max-age=3600` when unversioned) so repeat mobile and Smart TV sessions load instantaneously from local cache.
 
@@ -256,7 +253,7 @@ Home Assistant's event loop monitors synchronous filesystem calls via `homeassis
 - `QuizRoomsCoordinator.from_hass(...)` initializes with `load_packs=False`, and `await coordinator.async_initialize()` loads built-in and custom packs inside `hass.async_add_executor_job`.
 - All views serving files from disk (`play.html`, `tv.html`, `admin-panel.js` + `qrcode.js`, `sidebar-icon.js`, `/assets/*`, `/media/*`, `/avatar/preset/*`) execute filesystem reads via `coordinator.async_run_in_executor(...)`.
 - `async_start_game` offloads `pack_registry.pin_media_for_room(...)` to the executor thread pool, and room closure / shutdown prunes pinned media cleanly.
-- Pack import (`POST /api/admin/packs/import`), delete (`DELETE /api/admin/packs/{id}`), and `quizrooms.reload_packs` run entirely in executor threads.
+- Pack import (`POST /api/admin/packs/import`), delete (`DELETE /api/admin/packs/{id}`), and `button.quizrooms_reload_packs` run entirely in executor threads.
 
 ---
 

@@ -63,9 +63,45 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "stage_active": {
+        "name": "Stage Active"
+      }
+    },
+    "button": {
+      "restore_stage_lights": {
+        "name": "Restore Stage Lights"
+      },
+      "close_all_rooms": {
+        "name": "Close All Rooms"
+      },
+      "reload_packs": {
+        "name": "Reload Packs"
+      }
+    },
     "number": {
       "max_rooms": {
         "name": "Max Rooms"
+      },
+      "stage_auto_return_seconds": {
+        "name": "Stage TV Auto-Return Delay"
+      }
+    },
+    "select": {
+      "stage_room": {
+        "name": "Stage Room"
+      },
+      "tv_followed_room": {
+        "name": "TV Followed Room"
+      },
+      "tv_theme": {
+        "name": "TV Theme"
+      },
+      "stage_light_preset": {
+        "name": "Stage Light Preset"
+      },
+      "stage_speaker_preset": {
+        "name": "Stage Speaker Preset"
       }
     },
     "sensor": {
@@ -74,6 +110,23 @@
       },
       "active_players": {
         "name": "Active Players"
+      },
+      "installed_packs": {
+        "name": "Installed Packs"
+      }
+    },
+    "switch": {
+      "stage_effects": {
+        "name": "Stage Effects"
+      },
+      "stage_allow_tv_overview": {
+        "name": "Allow TV Overview While Staged"
+      },
+      "stage_suspend_on_overview": {
+        "name": "Suspend Stage on TV Overview"
+      },
+      "stage_auto_return": {
+        "name": "Auto-Return TV to Staged Room"
       }
     }
   }

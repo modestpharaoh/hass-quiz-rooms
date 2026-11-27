@@ -1,72 +1,41 @@
-tv_set_mode:
-  name: Set TV Dashboard Mode
-  description: Switch the TV dashboard between Overview mode and Follow Game mode, and optionally update its theme.
+control_room:
+  name: Control Room
+  description: Run a lifecycle action on an active QuizRooms game room (start, pause/resume, advance next step, play again, or force-close).
   fields:
-    mode:
-      name: Mode
-      description: Display mode for connected TV dashboards.
+    room_code:
+      name: Room Code
+      description: The 4-character code of the target room.
+      required: true
+      example: "Q7KM"
+      selector:
+        text:
+    action:
+      name: Action
+      description: Lifecycle command to apply to the room.
       required: true
       selector:
         select:
           options:
-            - label: Overview (All Public Rooms)
-              value: overview
-            - label: Follow Single Room
-              value: follow
-    room_code:
-      name: Room Code
-      description: 4-character room code to follow when mode is set to 'follow'.
-      required: false
-      example: "Q7KM"
-      selector:
-        text:
-    theme:
-      name: TV Theme
-      description: Optional theme override pushed to TV displays.
-      required: false
-      selector:
-        select:
-          options:
-            - label: Auto (System)
-              value: auto
-            - label: Light
-              value: light
-            - label: Dark
-              value: dark
-
-close_room:
-  name: Close Room
-  description: Force-close an active QuizRooms game room and disconnect its participants.
-  fields:
-    room_code:
-      name: Room Code
-      description: The 4-character code of the room to close.
-      required: true
-      example: "Q7KM"
-      selector:
-        text:
-
-pause_room:
-  name: Pause or Resume Room
-  description: Pause or resume the active countdown timer in a running room.
-  fields:
-    room_code:
-      name: Room Code
-      description: The 4-character code of the room to pause or resume.
-      required: true
-      example: "Q7KM"
-      selector:
-        text:
-    paused:
-      name: Paused
-      description: True to pause, false to resume. Omit to toggle current state.
+            - label: Start Game
+              value: start
+            - label: Pause Timer
+              value: pause
+            - label: Resume Timer
+              value: resume
+            - label: Toggle Pause
+              value: toggle_pause
+            - label: Advance Next Step (Reveal / Next Question / Finale)
+              value: next_step
+            - label: Play Again (Return to Lobby)
+              value: play_again
+            - label: Force Close Room
+              value: close
+    reason:
+      name: Close Reason
+      description: Optional message shown to players when action is 'close'.
       required: false
       selector:
-        boolean:
-
-reload_packs:
-  name: Reload Trivia Packs
-  description: Reload built-in and custom trivia packs from disk without disrupting running games.
+        text:
 
 open_tv_dashboard:
   name: Open TV Dashboard on Smart TV
@@ -86,3 +55,239 @@ open_tv_dashboard:
       required: false
       selector:
         text:
+
+trigger_stage_cue:
+  name: Trigger Stage Cue
+  description: Run an immediate Smart-Home Stage Effects light or speaker cue (strictly LAN-only).
+  fields:
+    effect:
+      name: Stage Cue
+      description: Built-in light choreography, speaker test, or light restore cue.
+      required: true
+      selector:
+        select:
+          options:
+            - label: Amber 5s Countdown Pulse
+              value: amber_countdown
+            - label: Reveal Green Flash
+              value: reveal_green
+            - label: Reveal Red Flash
+              value: reveal_red
+            - label: Test Speaker Announcement
+              value: test_speaker
+            - label: Restore Pre-Game Lights
+              value: restore_lights
+    language:
+      name: Announcement Language
+      description: Optional language override for test_speaker.
+      required: false
+      selector:
+        select:
+          options:
+            - label: Auto
+              value: auto
+            - label: English
+              value: en
+            - label: Arabic
+              value: ar
+            - label: German
+              value: de
+            - label: French
+              value: fr
+            - label: Spanish
+              value: es
+            - label: Portuguese
+              value: pt
+
+get_active_rooms:
+  name: Get Active Rooms
+  description: Return live room codes, statuses, Stage Room status, and TV state into a response_variable for automations and Assist.
+  fields:
+    status:
+      name: Status Filter
+      description: Filter rooms by lifecycle status.
+      required: false
+      selector:
+        select:
+          options:
+            - label: All
+              value: all
+            - label: Lobby
+              value: lobby
+            - label: In Progress
+              value: in_progress
+            - label: Finished
+              value: finished
+    visibility:
+      name: Visibility Filter
+      description: Filter rooms by public or private visibility.
+      required: false
+      selector:
+        select:
+          options:
+            - label: All
+              value: all
+            - label: Public
+              value: public
+            - label: Private
+              value: private
+    kids_mode:
+      name: Early Learner Mode Filter
+      description: Filter strictly to Early Learner rooms (true) or Standard rooms (false).
+      required: false
+      selector:
+        boolean:
+
+get_packs:
+  name: Get Installed Packs
+  description: Return installed trivia pack IDs, titles, languages, and question counts into a response_variable.
+  fields:
+    language:
+      name: Language Filter
+      description: Optional 2-letter language code (e.g. en, ar).
+      required: false
+      example: "en"
+      selector:
+        text:
+    audience:
+      name: Audience Filter
+      description: Filter by standard or Early Learner packs.
+      required: false
+      selector:
+        select:
+          options:
+            - label: All
+              value: all
+            - label: Standard Trivia
+              value: standard
+            - label: Early Learner
+              value: kids
+    open_ended:
+      name: Open-Ended Filter
+      description: Filter strictly to Open-Ended packs (true) or regular packs (false).
+      required: false
+      selector:
+        boolean:
+
+create_room:
+  name: Create Room
+  description: Create a new QuizRooms lobby from an automation, dashboard button, or Assist routine, with optional Stage arming and Smart TV launch.
+  fields:
+    pack_ids:
+      name: Pack IDs
+      description: One or more installed pack IDs (e.g. general_knowledge_en or kids_animals_en).
+      required: true
+      example: ["general_knowledge_en"]
+      selector:
+        object:
+    room_name:
+      name: Room Name
+      description: Optional display name for the room.
+      required: false
+      example: "Family Game Night"
+      selector:
+        text:
+    host_nickname:
+      name: Host Nickname
+      description: Host display name in the room roster.
+      required: false
+      default: "Home Assistant"
+      selector:
+        text:
+    round_count:
+      name: Rounds
+      description: Number of rounds (5 to 25 in steps of 5).
+      required: false
+      selector:
+        number:
+          min: 5
+          max: 25
+          step: 5
+    timer_seconds:
+      name: Timer (seconds)
+      description: Question countdown duration (0 for untimed / relaxed).
+      required: false
+      selector:
+        select:
+          options:
+            - label: Relaxed (No Timer)
+              value: 0
+            - label: 20 seconds
+              value: 20
+            - label: 30 seconds
+              value: 30
+            - label: 45 seconds
+              value: 45
+            - label: 60 seconds
+              value: 60
+    difficulty:
+      name: Difficulty
+      description: Question difficulty filter.
+      required: false
+      selector:
+        select:
+          options:
+            - label: Random (Mixed)
+              value: random
+            - label: Easy
+              value: easy
+            - label: Medium
+              value: medium
+            - label: Hard
+              value: hard
+    visibility:
+      name: Visibility
+      description: Public (listed in lobby) or Private (join by code/QR).
+      required: false
+      selector:
+        select:
+          options:
+            - label: Public
+              value: public
+            - label: Private
+              value: private
+    kids_mode:
+      name: Early Learner Mode
+      description: Enable Early Learner star scoring and one-tap visual mode.
+      required: false
+      selector:
+        boolean:
+    kids_try_again:
+      name: Early Learner Try Again
+      description: Gentle retry on wrong taps in Early Learner Mode.
+      required: false
+      selector:
+        boolean:
+    kids_auto_advance:
+      name: Early Learner Auto-Advance
+      description: Automatically advance after Reveal in Early Learner Mode.
+      required: false
+      selector:
+        boolean:
+    bonus_round:
+      name: Final Bonus Question
+      description: Add a blind-wager Final Bonus Question (Standard mode).
+      required: false
+      selector:
+        boolean:
+    arm_stage:
+      name: Arm Stage Effects & Follow on TV
+      description: Immediately arm Stage Effects on the new room and point TV to follow it (LAN-only, requires Stage Effects enabled).
+      required: false
+      default: false
+      selector:
+        boolean:
+    follow_on_tv:
+      name: Follow on TV
+      description: Point the TV Studio Dashboard to follow the new room without arming Stage Effects.
+      required: false
+      default: false
+      selector:
+        boolean:
+    tv_entity_id:
+      name: Open on Smart TV
+      description: Optional Smart TV media_player entity to launch /quizrooms/tv automatically.
+      required: false
+      selector:
+        entity:
+          domain: media_player

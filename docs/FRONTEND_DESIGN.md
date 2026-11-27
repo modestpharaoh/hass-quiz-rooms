@@ -128,7 +128,7 @@ flowchart TD
 - **Custom Sidebar Icon:** `sidebar-icon.js` registers the `quizrooms:logo` custom icon set with `window.customIcons` so the QuizRooms vector logo appears natively in Home Assistant's left navigation rail.
 - **Encapsulated Shadow DOM Web Component:** `<quizrooms-admin-panel>` authenticates every API call with `hass.fetchWithAuth(...)` and invokes Home Assistant services via `hass.callService(...)`.
 - **Pinned KPI Strip + 3-Tab Workspace (with Header Version Badge):**
-  - **Header & Pinned KPI Strip:** Displays the live integration version badge (`v1.1.x`), active rooms/limit, connected players, loaded packs count, and Network Guard status across a single-row 3-column mobile-friendly tab bar (`Live & TV`, `Stage`, `Packs`).
+  - **Header & Pinned KPI Strip:** Displays the live integration version badge (`v1.2.x`), active rooms/limit, connected players, loaded packs count, and Network Guard status across a single-row 3-column mobile-friendly tab bar (`Live & TV`, `Stage`, `Packs`).
   - **Tab 1 — Live Rooms & TV:**
     - Active Rooms Monitor for both public and private rooms with cover thumbnails, player avatar pills & scores, `Start`, `Pause/Resume`, `Advance`, `Follow on TV`, **`✨ Stage On` / `✨ Stage Active`** room-arming toggle (plus `✨ Stage Armed` badge), `Force Close`, inline **Show Join QR** popover (rendered locally via bundled `qrcode.js`), and `number.quizrooms_max_rooms` editor.
     - TV Dashboard Remote & Smart TV Launcher listing **only currently connected supported Smart TV `media_player`s** (`webostv`, `androidtv`, `androidtv_remote`, `samsungtv`, `samsungtv_smart`, `samsungtv_tizen`) with one-click **Open Dashboard**.

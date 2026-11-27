@@ -7,9 +7,10 @@ from typing import Any
 from homeassistant.components.sensor import SensorEntity, SensorStateClass
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN
+from .const import AUDIENCE_KIDS, DOMAIN
 from .coordinator import QuizRoomsCoordinator, build_device_info
 
 
@@ -24,6 +25,7 @@ async def async_setup_entry(
         [
             QuizRoomsActiveGamesSensor(coordinator, entry),
             QuizRoomsActivePlayersSensor(coordinator, entry),
+            QuizRoomsInstalledPacksSensor(coordinator, entry),
         ]
     )
 
@@ -93,3 +95,33 @@ class QuizRoomsActivePlayersSensor(_QuizRoomsBaseSensor):
             for code, room in self._coordinator.engine.rooms.items()
         }
         return {"by_room": by_room}
+
+
+class QuizRoomsInstalledPacksSensor(_QuizRoomsBaseSensor):
+    """Diagnostic sensor reporting installed trivia packs and total questions."""
+
+    _attr_translation_key = "installed_packs"
+    _attr_icon = "mdi:bookshelf"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator: QuizRoomsCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator, entry)
+        self._attr_unique_id = f"{entry.entry_id}_installed_packs"
+        self.entity_id = "sensor.quizrooms_installed_packs"
+
+    @property
+    def native_value(self) -> int:
+        return len(self._coordinator.pack_registry.list_packs())
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        packs = self._coordinator.pack_registry.list_packs()
+        builtin_count = sum(1 for p in packs if p.is_builtin)
+        early_learner_count = sum(1 for p in packs if p.audience == AUDIENCE_KIDS)
+        total_questions = sum(len(p.questions) for p in packs)
+        return {
+            "builtin_count": builtin_count,
+            "custom_count": len(packs) - builtin_count,
+            "early_learner_count": early_learner_count,
+            "total_questions": total_questions,
+        }

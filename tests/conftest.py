@@ -74,6 +74,7 @@ def _install_test_stubs() -> None:
         vol_mod.Required = lambda k, **kw: k
         vol_mod.Optional = lambda k, **kw: k
         vol_mod.In = lambda vals: vals
+        vol_mod.Any = lambda *vals: vals
         sys.modules["voluptuous"] = vol_mod
 
     if "homeassistant" not in sys.modules:
@@ -180,16 +181,65 @@ def _install_test_stubs() -> None:
 
         class _BaseEntity:
             _attr_device_info: Any = None
+            _attr_entity_category: Any = None
+            _attr_options: list[str] = []
 
             @property
             def device_info(self) -> Any:
                 return self._attr_device_info
 
+            @property
+            def entity_category(self) -> Any:
+                return self._attr_entity_category
+
+            @property
+            def available(self) -> bool:
+                return True
+
             async def async_added_to_hass(self) -> None:
+                return None
+
+            async def async_will_remove_from_hass(self) -> None:
                 return None
 
             def async_write_ha_state(self) -> None:
                 return None
+
+        class BinarySensorEntity(_BaseEntity):
+            pass
+
+        class SwitchEntity(_BaseEntity):
+            pass
+
+        class SelectEntity(_BaseEntity):
+            @property
+            def options(self) -> list[str]:
+                return list(self._attr_options)
+
+        class ButtonEntity(_BaseEntity):
+            pass
+
+        class EntityCategory:
+            CONFIG = "config"
+            DIAGNOSTIC = "diagnostic"
+
+        class SupportsResponse:
+            NONE = "none"
+            OPTIONAL = "optional"
+            ONLY = "only"
+
+        ha_core.SupportsResponse = SupportsResponse
+
+        ha_bs = types.ModuleType("homeassistant.components.binary_sensor")
+        ha_bs.BinarySensorEntity = BinarySensorEntity
+        ha_sw = types.ModuleType("homeassistant.components.switch")
+        ha_sw.SwitchEntity = SwitchEntity
+        ha_slt = types.ModuleType("homeassistant.components.select")
+        ha_slt.SelectEntity = SelectEntity
+        ha_btn = types.ModuleType("homeassistant.components.button")
+        ha_btn.ButtonEntity = ButtonEntity
+        ha_ent = types.ModuleType("homeassistant.helpers.entity")
+        ha_ent.EntityCategory = EntityCategory
 
         class NumberEntity(_BaseEntity):
             _attr_native_min_value: float = 0.0
@@ -238,6 +288,11 @@ def _install_test_stubs() -> None:
         ha_comp.http = ha_http
         ha_comp.number = ha_num
         ha_comp.sensor = ha_sens
+        ha_comp.binary_sensor = ha_bs
+        ha_comp.switch = ha_sw
+        ha_comp.select = ha_slt
+        ha_comp.button = ha_btn
+        ha_helpers.entity = ha_ent
 
         for name, mod in [
             ("homeassistant", ha),
@@ -248,9 +303,14 @@ def _install_test_stubs() -> None:
             ("homeassistant.components.http", ha_http),
             ("homeassistant.components.number", ha_num),
             ("homeassistant.components.sensor", ha_sens),
+            ("homeassistant.components.binary_sensor", ha_bs),
+            ("homeassistant.components.switch", ha_sw),
+            ("homeassistant.components.select", ha_slt),
+            ("homeassistant.components.button", ha_btn),
             ("homeassistant.components.frontend", ha_fe),
             ("homeassistant.components.panel_custom", ha_pc),
             ("homeassistant.helpers", ha_helpers),
+            ("homeassistant.helpers.entity", ha_ent),
             ("homeassistant.helpers.device_registry", ha_dr),
             ("homeassistant.helpers.entity_registry", ha_er),
             ("homeassistant.helpers.entity_platform", ha_ep),

@@ -6,9 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
-## [1.1.1] - 2026-11-27
+## [1.2.0] - 2026-11-27
 
-HACS Default security review release — explicit Admin-Armed Stage Room, scoped TV follow, and configurable Overview lock & auto-return.
+HACS Default security review & Home Assistant native Entities/Actions release — explicit Admin-Armed Stage Room, scoped TV follow, configurable Overview lock & auto-return, 18 native HA entities, and 6 streamlined actions.
 
 ### Security & Changed
 - **Explicit Admin-Armed Stage Room (`coordinator.py`, `stage_effects.py`, `views.py`, `admin-panel.js`):** Replaced the old `only_tv_followed_room` toggle with explicit per-room HA Admin arming (`stage_room_code` via authenticated `POST /quizrooms/api/admin/stage` `action="set_room"`). Unauthenticated LAN guests can still view public rooms on `/quizrooms/tv` with **zero** Home Assistant device calls (`light.*`, `media_player.*`, `tts.*`); Stage Effects only execute for the specific active room armed by an HA Admin (which automatically switches the TV to follow that room).
@@ -16,7 +16,10 @@ HACS Default security review release — explicit Admin-Armed Stage Room, scoped
 - **Scoped TV Follow, Optional Overview Lock & Auto-Return (`coordinator.py`, `stage_effects.py`, `admin-panel.js`, `tv.js`):**
   - While a room is staged, public `/quizrooms/api/public/tv_mode` and WS `tv_set_mode` refuse switching to any other room (`403 Forbidden`), and `/quizrooms/tv` hides Follow on non-staged rooms.
   - Added **`Allow switching TV to Overview while a room is staged`** (default enabled; when unchecked, locks TV strictly to the staged room and hides **All Rooms** / Back key on `/quizrooms/tv`), plus conditional **`Suspend Stage Effects when TV switches to Overview`** (default enabled) and **`Auto-return TV to Staged Room`** (default enabled, `30s` default, configurable `5–300s` with a `1 Hz` countdown banner on `/quizrooms/tv`).
-- **Documentation & Tests:** Updated `docs/ARCHITECTURE.md`, `docs/FRONTEND_DESIGN.md`, `README.md`, and `AGENTS.md`, and added full security & lifecycle regression tests.
+- **Expanded Native Home Assistant Entities & Streamlined Actions (`binary_sensor.py`, `switch.py`, `select.py`, `button.py`, `sensor.py`, `number.py`, `__init__.py`, `services.yaml`):**
+  - Added **15 new native entities** (18 total under the single `QuizRooms` Service Device): `switch.quizrooms_stage_effects` (+ 3 `CONFIG` stage switches), `select.quizrooms_stage_room`, `select.quizrooms_tv_followed_room`, `select.quizrooms_tv_theme`, `select.quizrooms_stage_light_preset`, `select.quizrooms_stage_speaker_preset`, `binary_sensor.quizrooms_stage_active`, `number.quizrooms_stage_auto_return_seconds`, `button.quizrooms_restore_stage_lights`, `button.quizrooms_close_all_rooms`, `button.quizrooms_reload_packs`, and `sensor.quizrooms_installed_packs` (`DIAGNOSTIC`).
+  - Consolidated legacy duplicate services (`tv_set_mode`, `pause_room`, `close_room`, `reload_packs`) into 6 clean, non-redundant Home Assistant actions: `quizrooms.control_room`, `quizrooms.open_tv_dashboard`, `quizrooms.trigger_stage_cue`, `quizrooms.get_active_rooms` (`SupportsResponse.ONLY`), `quizrooms.get_packs` (`SupportsResponse.ONLY`), and `quizrooms.create_room` (`SupportsResponse.OPTIONAL`).
+- **Documentation & Tests:** Updated `docs/ARCHITECTURE.md`, `docs/FRONTEND_DESIGN.md`, `README.md`, and `AGENTS.md`, and added full security, entity-lifecycle, and service regression tests (`76` offline tests).
 
 ---
 

@@ -250,6 +250,7 @@ class QuizRoomsCoordinator:
                 pass
             else:
                 self.stage_director.schedule_restore_lights(0.0)
+        self.notify_entities()
 
     def is_room_stage_armed(self, code: str) -> bool:
         """Return True iff an HA Admin explicitly armed Stage Effects for this room."""
@@ -352,6 +353,7 @@ class QuizRoomsCoordinator:
             self.stage_director.cancel_active_effects()
             await self.stage_director.async_restore_lights()
             await self.broadcast_tv_mode()
+            self.notify_entities()
             return {"stage_room_code": None, "tv": self.serialize_tv_state()}
 
         if not self.stage_director.config.enabled:
@@ -421,6 +423,7 @@ class QuizRoomsCoordinator:
                 updater(self._entry, options=new_options)
 
         await self.broadcast_tv_mode()
+        self.notify_entities()
         return updated
 
     async def async_run_stage_test(self, effect: str, *, language: str | None = None) -> dict[str, Any]:
@@ -593,6 +596,7 @@ class QuizRoomsCoordinator:
             except Exception:
                 pass
         self._ws_clients.clear()
+        self._entity_listeners.clear()
         self.pack_registry.prune_pinned_media(set())
         self.avatar_store.clear()
 
@@ -1016,7 +1020,37 @@ class QuizRoomsCoordinator:
             if self.stage_room_code is not None:
                 self._schedule_stage_auto_return()
         await self.broadcast_tv_mode()
+        self.notify_entities()
         return self.serialize_tv_state()
+
+    async def async_close_all_rooms(
+        self,
+        *,
+        reason: str = "All rooms closed via Home Assistant.",
+    ) -> int:
+        """Close all active rooms, disarm Stage Effects, reset TV to Overview, and restore lights."""
+        codes = list(self.engine.rooms.keys())
+        for code in codes:
+            self._cancel_room_timer(code)
+            try:
+                self.engine.close_room(code, is_admin=True)
+            except Exception:
+                pass
+        had_stage_or_follow = bool(self.stage_room_code or self.tv_state.mode == TV_MODE_FOLLOW)
+        self.stage_room_code = None
+        self._cancel_stage_auto_return()
+        self.tv_state.mode = TV_MODE_OVERVIEW
+        self.tv_state.room_code = None
+        self.stage_director.cancel_active_effects()
+        await self.stage_director.async_restore_lights()
+        self.prune_unused_pinned_media()
+        if had_stage_or_follow or codes:
+            await self.broadcast_tv_mode()
+        for code in codes:
+            await self.broadcast_room_closed(code, reason=reason)
+        await self.broadcast_lobby_and_tv()
+        self.notify_entities()
+        return len(codes)
 
     async def async_close_room(
         self,
@@ -1154,4 +1188,5 @@ class QuizRoomsCoordinator:
         packs = await self.async_run_in_executor(self.pack_registry.reload)
         self.prune_unused_pinned_media()
         await self.broadcast_lobby_and_tv(include_packs=True)
+        self.notify_entities()
         return [p.to_summary() for p in packs]

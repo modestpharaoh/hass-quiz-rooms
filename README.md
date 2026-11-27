@@ -144,44 +144,52 @@ Available during initial setup and anytime under **Settings → Devices & Servic
 
 ## Device & Entities
 
-All entities are grouped under a single Home Assistant **Service Device** (`QuizRooms`):
+All **18 entities** are grouped under a single Home Assistant **Service Device** (`QuizRooms`) and push live state reactively without polling:
 
-| Entity ID | Platform | State / Range | Persistence & Attributes |
+### Primary Controls & Status
+| Entity ID | Platform | State / Options | Details & Attributes |
 | --- | --- | --- | --- |
-| `number.quizrooms_max_rooms` | `number` | `1` – `50` (default `5`) | Persisted across restarts via `RestoreEntity`. Lowering the limit while games are running blocks new room creation without terminating active games. |
-| `sensor.quizrooms_active_games` | `sensor` | Integer count (`>= 0`) | `state_class: measurement`. Attributes: `max_rooms`, `room_codes`, `rooms` (live room summaries including code, visibility, status, phase, players, and difficulty). |
-| `sensor.quizrooms_active_players` | `sensor` | Integer count (`>= 0`) | `state_class: measurement`. Counts currently connected players across all rooms. Attributes: `by_room` (`{room_code: connected_count}`). |
+| `switch.quizrooms_stage_effects` | `switch` | `on` / `off` | Enables/disables built-in Stage Effects (`unavailable` when External Access is enabled; turning off disarms any staged room & restores lights). |
+| `select.quizrooms_stage_room` | `select` | `"None"` or active room code | Arm Stage Effects on a specific room (auto-following on TV), or choose `"None"` to disarm & restore lights. Attributes: `room_name`, `phase`, `round`, `total_rounds`, `suspended`, `auto_return_at_ms`. |
+| `select.quizrooms_tv_followed_room` | `select` | `"Overview"` or active room code | Displays and steers the TV Studio Dashboard (`is_admin=True`). Attributes: `mode`, `room_code`, `room_name`, `theme`, `stage_room_code`. |
+| `binary_sensor.quizrooms_stage_active` | `binary_sensor` | `on` / `off` | `on` whenever a room is armed and actively driving Stage Effects (not suspended in Overview or External-locked). Ideal automation trigger! |
+| `sensor.quizrooms_active_games` | `sensor` | Integer (`>= 0`) | `state_class: measurement`. Attributes: `max_rooms`, `room_codes`, `rooms`. |
+| `sensor.quizrooms_active_players` | `sensor` | Integer (`>= 0`) | `state_class: measurement`. Counts connected players across rooms. Attributes: `by_room`. |
+| `button.quizrooms_restore_stage_lights` | `button` | Press | Immediately restores snapshotted pre-game lights (LAN-only). |
+| `button.quizrooms_close_all_rooms` | `button` | Press | One-tap **End Game Night** — closes all active rooms, disarms Stage Effects, resets TV to Overview, and restores lights. |
+
+### Configuration & Diagnostic Entities (`EntityCategory.CONFIG` / `DIAGNOSTIC`)
+| Entity ID | Platform | Values / Range | Purpose |
+| --- | --- | --- | --- |
+| `number.quizrooms_max_rooms` | `number` | `1` – `50` (default `5`) | Persisted via `RestoreEntity`. Lowering mid-game blocks new rooms without disrupting active games. |
+| `number.quizrooms_stage_auto_return_seconds` | `number` | `5` – `300` s (default `30` s) | Delay before automatically returning TV to the staged room from Overview. |
+| `select.quizrooms_tv_theme` | `select` | `auto` \| `light` \| `dark` | Push TV Studio theme override (works in HA Scenes). |
+| `select.quizrooms_stage_light_preset` | `select` | `off` \| `studio_showdown` \| `subtle_cue` \| `dramatic_pulse` | Switch light choreography style per Scene. |
+| `select.quizrooms_stage_speaker_preset` | `select` | `off` \| `finale_only` \| `winner_and_finale` \| `full_show_host` | Switch speaker announcer verbosity per Scene. |
+| `switch.quizrooms_stage_allow_tv_overview` | `switch` | `on` / `off` | Allow/lock switching TV to Overview while a room is staged. |
+| `switch.quizrooms_stage_suspend_on_overview` | `switch` | `on` / `off` | Suspend Stage Effects when TV switches to Overview. |
+| `switch.quizrooms_stage_auto_return` | `switch` | `on` / `off` | Enable/disable auto-returning TV to the staged room from Overview. |
+| `button.quizrooms_reload_packs` | `button` | Press | Reload built-in & custom packs from disk without interrupting running games. |
+| `sensor.quizrooms_installed_packs` | `sensor` (`DIAGNOSTIC`) | Integer (e.g. `61`) | Attributes: `builtin_count`, `custom_count`, `early_learner_count`, `total_questions`. |
 
 ---
 
-## Home Assistant Services
+## Home Assistant Actions (Services)
 
-All services are registered under the `quizrooms` domain and can be called from Automations, Scripts, Dashboards, or Developer Tools:
+Parameterized commands and structured response queries (`response_variable`) under the `quizrooms` domain (stateful toggles & pickers live on the native entities above):
 
-### `quizrooms.tv_set_mode`
-Switch connected TV Studio Dashboards between Overview mode and Follow Game mode, and optionally push a theme override.
-
-| Field | Required | Values / Example | Description |
-| --- | --- | --- | --- |
-| `mode` | Yes | `overview` \| `follow` | Target TV display mode. |
-| `room_code` | When `follow` | `"Q7KM"` | 4-character room code to follow. |
-| `theme` | No | `auto` \| `light` \| `dark` | Optional theme override pushed to connected TVs. |
+### `quizrooms.control_room`
+Run a lifecycle action on an active room (`start`, `pause`, `resume`, `toggle_pause`, `next_step`, `play_again`, or `close`) — ideal for physical Zigbee/BLE couch "Host Clicker" buttons.
 
 ```yaml
-action: quizrooms.tv_set_mode
+action: quizrooms.control_room
 data:
-  mode: follow
-  room_code: "Q7KM"
-  theme: dark
+  room_code: "{{ states('select.quizrooms_stage_room') }}"
+  action: next_step
 ```
 
 ### `quizrooms.open_tv_dashboard`
-Open the QuizRooms TV Studio Dashboard web page (`/quizrooms/tv`) on a connected supported Smart TV `media_player` (**LG webOS** `webostv`, **Android TV** `androidtv` / `androidtv_remote`, or **Samsung Smart TV** `samsungtv` / `samsungtv_smart` / `samsungtv_tizen`).
-
-| Field | Required | Example | Description |
-| --- | --- | --- | --- |
-| `entity_id` | Yes | `"media_player.living_room_tv"` | Connected supported Smart TV `media_player` entity ID. |
-| `url` | No | `"http://192.168.1.50:8123/quizrooms/tv"` | Optional URL override (defaults to the local LAN QuizRooms TV URL). |
+Open `/quizrooms/tv` on a connected supported Smart TV `media_player` (**LG webOS**, **Android TV / Google TV**, or **Samsung Smart TV**).
 
 ```yaml
 action: quizrooms.open_tv_dashboard
@@ -189,39 +197,27 @@ data:
   entity_id: media_player.living_room_tv
 ```
 
-### `quizrooms.pause_room`
-Pause or resume the active question countdown timer in a running room.
+### `quizrooms.trigger_stage_cue`
+Fire an immediate Stage Effects light/speaker cue (`amber_countdown`, `reveal_green`, `reveal_red`, `test_speaker`, `restore_lights`) with optional `language` override (LAN-only).
 
-| Field | Required | Example | Description |
-| --- | --- | --- | --- |
-| `room_code` | Yes | `"Q7KM"` | 4-character room code. |
-| `paused` | No | `true` \| `false` | Omit to toggle the room's current pause state. |
+### `quizrooms.get_active_rooms` *(Response Action)*
+Returns `{active_count, max_rooms, room_codes, stage_room_code, tv, rooms}` into a `response_variable` with optional `status`, `visibility`, and `kids_mode` filters (redacted — zero token leakage).
+
+### `quizrooms.get_packs` *(Response Action)*
+Returns `{count, pack_ids, packs}` into a `response_variable` with optional `language`, `audience` (`all` / `standard` / `kids`), and `open_ended` filters.
+
+### `quizrooms.create_room` *(Optional Response Action)*
+Create a lobby from an automation, dashboard button, or Assist voice routine — optionally arming Stage Effects (`arm_stage: true`), following on TV (`follow_on_tv: true`), and launching a Smart TV (`tv_entity_id`), returning `{room_code, room_name, join_url, tv_url, stage_armed}`.
 
 ```yaml
-action: quizrooms.pause_room
+action: quizrooms.create_room
 data:
-  room_code: "Q7KM"
-  paused: true
-```
-
-### `quizrooms.close_room`
-Force-close an active game room and disconnect its participants.
-
-| Field | Required | Example | Description |
-| --- | --- | --- | --- |
-| `room_code` | Yes | `"Q7KM"` | 4-character room code to close. |
-
-```yaml
-action: quizrooms.close_room
-data:
-  room_code: "Q7KM"
-```
-
-### `quizrooms.reload_packs`
-Reload built-in and custom trivia packs from disk without disrupting running games (active rooms retain their question & media snapshots).
-
-```yaml
-action: quizrooms.reload_packs
+  pack_ids: ["kids_animals_en"]
+  room_name: "Morning Animals"
+  round_count: 5
+  arm_stage: true
+  tv_entity_id: media_player.living_room_tv
+response_variable: game
 ```
 
 ---

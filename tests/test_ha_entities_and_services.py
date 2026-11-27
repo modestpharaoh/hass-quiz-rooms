@@ -1,0 +1,436 @@
+"""Unit, security, and memory-leak tests for all QuizRooms HA entities and streamlined actions."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.device_registry import DeviceEntryType
+
+from custom_components.quizrooms import async_setup_entry, async_unload_entry
+from custom_components.quizrooms.binary_sensor import async_setup_entry as setup_binary_sensors
+from custom_components.quizrooms.button import async_setup_entry as setup_buttons
+from custom_components.quizrooms.const import (
+    CONF_ALLOW_EXTERNAL_ACCESS,
+    DOMAIN,
+    PHASE_FINALE,
+    PHASE_LOBBY,
+    PHASE_QUESTION,
+    PHASE_REVEAL,
+    SERVICE_CONTROL_ROOM,
+    SERVICE_CREATE_ROOM,
+    SERVICE_GET_ACTIVE_ROOMS,
+    SERVICE_GET_PACKS,
+    SERVICE_OPEN_TV_DASHBOARD,
+    SERVICE_TRIGGER_STAGE_CUE,
+    TV_MODE_FOLLOW,
+    TV_MODE_OVERVIEW,
+)
+from custom_components.quizrooms.number import async_setup_entry as setup_numbers
+from custom_components.quizrooms.select import async_setup_entry as setup_selects
+from custom_components.quizrooms.sensor import async_setup_entry as setup_sensors
+from custom_components.quizrooms.switch import async_setup_entry as setup_switches
+
+
+class _FakeState:
+    def __init__(self, entity_id: str, state: str, attributes: dict[str, Any] | None = None) -> None:
+        self.entity_id = entity_id
+        self.state = state
+        self.attributes = attributes or {}
+
+
+class _FakeStates:
+    def __init__(self, states: dict[str, _FakeState] | None = None) -> None:
+        self._states = states or {}
+
+    def get(self, entity_id: str) -> _FakeState | None:
+        return self._states.get(entity_id)
+
+    def async_all(self) -> list[_FakeState]:
+        return list(self._states.values())
+
+
+class _FakeServices:
+    def __init__(self) -> None:
+        self.registered: dict[tuple[str, str], Any] = {}
+        self.supports_response: dict[tuple[str, str], Any] = {}
+        self.calls: list[tuple[str, str, dict[str, Any]]] = []
+
+    def async_register(
+        self,
+        domain: str,
+        service: str,
+        handler: Any,
+        schema: Any = None,
+        supports_response: Any = None,
+    ) -> None:
+        self.registered[(domain, service)] = (handler, schema)
+        self.supports_response[(domain, service)] = supports_response
+
+    def has_service(self, domain: str, service: str) -> bool:
+        return (domain, service) in self.registered
+
+    def async_remove(self, domain: str, service: str) -> None:
+        self.registered.pop((domain, service), None)
+        self.supports_response.pop((domain, service), None)
+
+    async def async_call(
+        self, domain: str, service: str, data: dict[str, Any], *, blocking: bool = False
+    ) -> None:
+        self.calls.append((domain, service, dict(data)))
+
+    async def invoke(self, service: str, data: dict[str, Any] | None = None) -> Any:
+        handler, schema = self.registered[(DOMAIN, service)]
+        validated = schema(data or {}) if callable(schema) else dict(data or {})
+        return await handler(SimpleNamespace(data=validated))
+
+
+class _FakeConfigEntries:
+    def __init__(self) -> None:
+        self.updated_options: dict[str, Any] | None = None
+
+    async def async_forward_entry_setups(self, entry: Any, platforms: list[str]) -> bool:
+        return True
+
+    async def async_unload_platforms(self, entry: Any, platforms: list[str]) -> bool:
+        return True
+
+    def async_update_entry(self, entry: Any, *, options: dict[str, Any] | None = None) -> None:
+        if options is not None:
+            entry.options = dict(options)
+            self.updated_options = dict(options)
+
+
+class _FakeHass:
+    def __init__(self, root: Path, states: dict[str, _FakeState] | None = None) -> None:
+        self.data: dict[str, Any] = {}
+        self.config = SimpleNamespace(
+            internal_url="http://192.168.1.50:8123",
+            external_url=None,
+            path=lambda *parts: str(root.joinpath(*parts)),
+        )
+        self.states = _FakeStates(states)
+        self.services = _FakeServices()
+        self.config_entries = _FakeConfigEntries()
+        self.bus = SimpleNamespace(async_fire=lambda _e, _d: None)
+        self.http = SimpleNamespace(
+            trusted_proxies=[],
+            use_x_forwarded_for=True,
+            app=SimpleNamespace(frozen=True, middlewares=SimpleNamespace(frozen=True)),
+            register_view=lambda _v: None,
+        )
+
+    async def async_add_executor_job(self, func: Any, *args: Any) -> Any:
+        return await asyncio.to_thread(func, *args)
+
+
+class _FakeEntry:
+    def __init__(self, options: dict[str, Any] | None = None) -> None:
+        self.entry_id = "qr_entities_entry"
+        self.options: dict[str, Any] = dict(options or {})
+
+    def add_update_listener(self, _cb: Any) -> Any:
+        return lambda: None
+
+    def async_on_unload(self, _cb: Any) -> None:
+        return None
+
+
+async def _collect_all_entities(hass: _FakeHass, entry: _FakeEntry) -> dict[str, Any]:
+    entities: list[Any] = []
+    for setup_fn in (
+        setup_numbers,
+        setup_sensors,
+        setup_binary_sensors,
+        setup_switches,
+        setup_selects,
+        setup_buttons,
+    ):
+        await setup_fn(hass, entry, entities.extend)
+    return {e.entity_id: e for e in entities}
+
+
+def test_all_entities_grouped_under_service_device_and_clean_listener_lifecycle(tmp_path: Path) -> None:
+    """Every entity attaches to the single QuizRooms Service Device and leaks zero listeners on unload."""
+    hass = _FakeHass(tmp_path)
+    entry = _FakeEntry()
+
+    async def run() -> None:
+        assert await async_setup_entry(hass, entry) is True
+        coord = hass.data[DOMAIN]["coordinator"]
+        ents = await _collect_all_entities(hass, entry)
+        assert len(ents) == 18
+
+        for eid, ent in ents.items():
+            info = ent.device_info
+            assert info is not None, f"{eid} missing device_info"
+            assert info["identifiers"] == {(DOMAIN, entry.entry_id)}
+            assert info["entry_type"] == DeviceEntryType.SERVICE
+            await ent.async_added_to_hass()
+
+        assert len(coord._entity_listeners) == 18
+
+        for ent in ents.values():
+            await ent.async_will_remove_from_hass()
+        assert len(coord._entity_listeners) == 0
+
+        # Also verify shutdown clears any remaining listeners cleanly
+        await ents["binary_sensor.quizrooms_stage_active"].async_added_to_hass()
+        assert len(coord._entity_listeners) == 1
+        assert await async_unload_entry(hass, entry) is True
+        assert len(coord._entity_listeners) == 0
+
+    asyncio.run(run())
+
+
+def test_stage_switches_selects_binary_sensor_number_and_external_lock(tmp_path: Path) -> None:
+    """Switches, selects, binary_sensor, and auto-return number drive Stage Effects and lock down in External mode."""
+    states = {
+        "light.living_rgb": _FakeState(
+            "light.living_rgb",
+            "on",
+            {"friendly_name": "Living RGB", "supported_color_modes": ["rgb"], "brightness": 180},
+        ),
+    }
+    hass = _FakeHass(tmp_path, states=states)
+    entry = _FakeEntry(options={CONF_ALLOW_EXTERNAL_ACCESS: False})
+
+    async def run() -> None:
+        await async_setup_entry(hass, entry)
+        coord = hass.data[DOMAIN]["coordinator"]
+        ents = await _collect_all_entities(hass, entry)
+
+        sw_stage = ents["switch.quizrooms_stage_effects"]
+        sw_allow_ov = ents["switch.quizrooms_stage_allow_tv_overview"]
+        sw_suspend = ents["switch.quizrooms_stage_suspend_on_overview"]
+        sw_auto_ret = ents["switch.quizrooms_stage_auto_return"]
+        sel_stage_room = ents["select.quizrooms_stage_room"]
+        sel_tv_room = ents["select.quizrooms_tv_followed_room"]
+        sel_tv_theme = ents["select.quizrooms_tv_theme"]
+        sel_light_preset = ents["select.quizrooms_stage_light_preset"]
+        sel_speaker_preset = ents["select.quizrooms_stage_speaker_preset"]
+        num_auto_ret = ents["number.quizrooms_stage_auto_return_seconds"]
+        bs_stage_active = ents["binary_sensor.quizrooms_stage_active"]
+        sens_packs = ents["sensor.quizrooms_installed_packs"]
+
+        assert sens_packs.native_value == 61
+        assert sens_packs.extra_state_attributes["early_learner_count"] == 24
+        assert sw_stage.is_on is False
+        assert sel_stage_room.available is False
+        assert bs_stage_active.is_on is False
+
+        # Enable Stage Effects via native switch
+        await sw_stage.async_turn_on()
+        assert sw_stage.is_on is True
+        assert sel_stage_room.available is True
+
+        # Create a room -> appears dynamically in both select dropdowns
+        room, _s, _ht = coord.engine.create_room(
+            host_session_token="h1", host_nickname="Host", pack_ids=["general_knowledge_en"]
+        )
+        assert room.code in sel_stage_room.options
+        assert room.code in sel_tv_room.options
+
+        # Arm room via select.quizrooms_stage_room -> auto-follows on TV & binary_sensor turns ON
+        await sel_stage_room.async_select_option(room.code)
+        assert sel_stage_room.current_option == room.code
+        assert sel_tv_room.current_option == room.code
+        assert bs_stage_active.is_on is True
+        assert bs_stage_active.extra_state_attributes["suspended"] is False
+
+        # Move TV to Overview via select.quizrooms_tv_followed_room -> suspends binary_sensor
+        await sel_tv_room.async_select_option("Overview")
+        assert sel_tv_room.current_option == "Overview"
+        assert bs_stage_active.is_on is False
+        assert bs_stage_active.extra_state_attributes["suspended"] is True
+
+        # Turn off suspend_on_tv_overview -> binary_sensor turns back ON even in Overview
+        await sw_suspend.async_turn_off()
+        assert bs_stage_active.is_on is True
+
+        # Tune config switches, presets, theme, and auto-return seconds
+        await sw_allow_ov.async_turn_off()
+        assert coord.tv_state.mode == TV_MODE_FOLLOW and coord.tv_state.room_code == room.code
+        await sw_auto_ret.async_turn_off()
+        assert coord.stage_director.config.auto_return_enabled is False
+        await num_auto_ret.async_set_native_value(45.0)
+        assert coord.stage_director.config.auto_return_seconds == 45
+        await sel_tv_theme.async_select_option("dark")
+        assert coord.tv_state.theme == "dark"
+        await sel_light_preset.async_select_option("subtle_cue")
+        assert coord.stage_director.config.light_preset == "subtle_cue"
+        await sel_speaker_preset.async_select_option("full_show_host")
+        assert coord.stage_director.config.speaker_preset == "full_show_host"
+
+        # Disarm via selecting "None"
+        await sel_stage_room.async_select_option("None")
+        assert coord.stage_room_code is None
+        assert bs_stage_active.is_on is False
+
+        # Security invariant: External Access locks ALL Stage entities and rejects mutations
+        coord.apply_options({CONF_ALLOW_EXTERNAL_ACCESS: True})
+        assert sw_stage.available is False
+        assert sel_stage_room.available is False
+        assert sel_light_preset.available is False
+        assert num_auto_ret.available is False
+        assert bs_stage_active.is_on is False
+        assert bs_stage_active.extra_state_attributes["external_locked"] is True
+
+        with pytest.raises(HomeAssistantError):
+            await sw_stage.async_turn_on()
+        with pytest.raises(HomeAssistantError):
+            await num_auto_ret.async_set_native_value(20.0)
+        with pytest.raises(HomeAssistantError):
+            await sel_light_preset.async_select_option("dramatic_pulse")
+
+        await async_unload_entry(hass, entry)
+
+    asyncio.run(run())
+
+
+def test_buttons_close_all_rooms_evicts_media_and_reload_packs_off_loop(tmp_path: Path) -> None:
+    """Button entities close all rooms (evicting pinned media RAM), restore lights, and reload packs."""
+    hass = _FakeHass(tmp_path)
+    entry = _FakeEntry()
+
+    async def run() -> None:
+        await async_setup_entry(hass, entry)
+        coord = hass.data[DOMAIN]["coordinator"]
+        ents = await _collect_all_entities(hass, entry)
+
+        btn_close_all = ents["button.quizrooms_close_all_rooms"]
+        btn_reload = ents["button.quizrooms_reload_packs"]
+        btn_restore = ents["button.quizrooms_restore_stage_lights"]
+
+        await coord.async_update_stage_config({"enabled": True})
+        r1, _, ht1 = coord.engine.create_room(
+            host_session_token="h1", host_nickname="H1", pack_ids=["countries_flags"], round_count=5
+        )
+        r2, _, _ = coord.engine.create_room(
+            host_session_token="h2", host_nickname="H2", pack_ids=["general_knowledge_en"], round_count=5
+        )
+        await coord.async_start_game(r1.code, host_token=ht1)
+        await coord.async_set_stage_room(r1.code)
+        assert len(coord.pack_registry._pinned_media) == 5
+
+        # Close All Rooms button clears rooms, disarms stage, resets TV, and frees pinned media RAM
+        await btn_close_all.async_press()
+        assert coord.engine.active_room_count == 0
+        assert coord.stage_room_code is None
+        assert coord.tv_state.mode == TV_MODE_OVERVIEW
+        assert len(coord.pack_registry._pinned_media) == 0
+
+        await btn_reload.async_press()
+        await btn_restore.async_press()
+
+        # External Access blocks restore_stage_lights button
+        coord.apply_options({CONF_ALLOW_EXTERNAL_ACCESS: True})
+        assert btn_restore.available is False
+        with pytest.raises(HomeAssistantError):
+            await btn_restore.async_press()
+
+        await async_unload_entry(hass, entry)
+
+    asyncio.run(run())
+
+
+def test_streamlined_services_create_query_control_cue_and_unload(tmp_path: Path) -> None:
+    """Verify create_room, get_active_rooms, get_packs, control_room, trigger_stage_cue, and clean unload."""
+    hass = _FakeHass(tmp_path)
+    entry = _FakeEntry()
+
+    async def run() -> None:
+        await async_setup_entry(hass, entry)
+        coord = hass.data[DOMAIN]["coordinator"]
+
+        # Only the 6 streamlined services are registered (zero legacy duplicates)
+        registered_names = {svc for dom, svc in hass.services.registered if dom == DOMAIN}
+        assert registered_names == {
+            SERVICE_CONTROL_ROOM,
+            SERVICE_OPEN_TV_DASHBOARD,
+            SERVICE_TRIGGER_STAGE_CUE,
+            SERVICE_GET_ACTIVE_ROOMS,
+            SERVICE_GET_PACKS,
+            SERVICE_CREATE_ROOM,
+        }
+
+        # 1. get_packs filters accurately
+        kids_packs = await hass.services.invoke(SERVICE_GET_PACKS, {"audience": "kids"})
+        assert kids_packs["count"] == 24
+        ar_open = await hass.services.invoke(SERVICE_GET_PACKS, {"language": "ar", "open_ended": True})
+        assert ar_open["count"] >= 1
+
+        # 2. create_room creates room, arms Stage + follows TV, and NEVER leaks host_token or session_token
+        await coord.async_update_stage_config({"enabled": True})
+        created = await hass.services.invoke(
+            SERVICE_CREATE_ROOM,
+            {
+                "pack_ids": ["kids_animals_en"],
+                "room_name": "Kids Morning Quiz",
+                "round_count": 5,
+                "arm_stage": True,
+            },
+        )
+        code = created["room_code"]
+        assert created["stage_armed"] is True
+        assert "host_token" not in created
+        assert "session_token" not in created
+        assert f"/quizrooms/play?code={code}" in created["join_url"]
+        assert coord.stage_room_code == code
+        assert coord.tv_state.mode == TV_MODE_FOLLOW and coord.tv_state.room_code == code
+
+        # 3. get_active_rooms filters and redacts session tokens
+        active_kids = await hass.services.invoke(
+            SERVICE_GET_ACTIVE_ROOMS, {"status": "lobby", "kids_mode": True}
+        )
+        assert active_kids["active_count"] == 1
+        assert active_kids["room_codes"] == [code]
+        assert active_kids["stage_room_code"] == code
+        room_info = active_kids["rooms"][0]
+        assert room_info["stage_active"] is True
+        assert room_info["is_tv_followed"] is True
+        assert "host_token" not in room_info
+        for p in room_info["players"]:
+            assert "session_token" not in p
+
+        # 4. control_room drives full lifecycle: start -> pause -> resume -> next_step -> finale -> play_again -> close
+        room = coord.engine.get_room(code)
+        assert room is not None
+        await hass.services.invoke(SERVICE_CONTROL_ROOM, {"room_code": code, "action": "start"})
+        assert room.phase == PHASE_QUESTION
+        room.questions = room.questions[:1]
+
+        await hass.services.invoke(SERVICE_CONTROL_ROOM, {"room_code": code, "action": "pause"})
+        assert room.paused is True
+        await hass.services.invoke(SERVICE_CONTROL_ROOM, {"room_code": code, "action": "resume"})
+        assert room.paused is False
+        await hass.services.invoke(SERVICE_CONTROL_ROOM, {"room_code": code, "action": "toggle_pause"})
+        assert room.paused is True
+        await hass.services.invoke(SERVICE_CONTROL_ROOM, {"room_code": code, "action": "toggle_pause"})
+        assert room.paused is False
+
+        await hass.services.invoke(SERVICE_CONTROL_ROOM, {"room_code": code, "action": "next_step"})
+        assert room.phase == PHASE_REVEAL
+        await hass.services.invoke(SERVICE_CONTROL_ROOM, {"room_code": code, "action": "next_step"})
+        assert room.phase == PHASE_FINALE
+        await hass.services.invoke(SERVICE_CONTROL_ROOM, {"room_code": code, "action": "play_again"})
+        assert room.phase == PHASE_LOBBY
+        await hass.services.invoke(SERVICE_CONTROL_ROOM, {"room_code": code, "action": "close"})
+        assert coord.engine.get_room(code) is None
+        assert coord.stage_room_code is None
+
+        # 5. trigger_stage_cue works in LAN mode and blocks in External mode
+        await hass.services.invoke(SERVICE_TRIGGER_STAGE_CUE, {"effect": "restore_lights"})
+        coord.apply_options({CONF_ALLOW_EXTERNAL_ACCESS: True})
+        with pytest.raises(HomeAssistantError):
+            await hass.services.invoke(SERVICE_TRIGGER_STAGE_CUE, {"effect": "amber_countdown"})
+
+        # 6. Clean unload removes all 6 services
+        assert await async_unload_entry(hass, entry) is True
+        assert [svc for dom, svc in hass.services.registered if dom == DOMAIN] == []
+
+    asyncio.run(run())

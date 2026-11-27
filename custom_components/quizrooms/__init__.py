@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import secrets
 from typing import Any
 
 import voluptuous as vol
@@ -10,18 +11,27 @@ from homeassistant.components import frontend, panel_custom
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
+import homeassistant.core as ha_core
 
 from .const import (
-    ALLOWED_THEMES,
-    ALLOWED_TV_MODES,
+    ALLOWED_ROOM_CONTROL_ACTIONS,
+    ALLOWED_ROOM_DIFFICULTIES,
+    ALLOWED_SPEAKER_LANGUAGES,
+    ALLOWED_STAGE_CUES,
+    ALLOWED_TIMERS,
+    ALLOWED_VISIBILITIES,
+    AUDIENCE_KIDS,
     DOMAIN,
     PLATFORMS,
-    SERVICE_CLOSE_ROOM,
+    SERVICE_CONTROL_ROOM,
+    SERVICE_CREATE_ROOM,
+    SERVICE_GET_ACTIVE_ROOMS,
+    SERVICE_GET_PACKS,
     SERVICE_OPEN_TV_DASHBOARD,
-    SERVICE_PAUSE_ROOM,
-    SERVICE_RELOAD_PACKS,
-    SERVICE_TV_SET_MODE,
+    SERVICE_TRIGGER_STAGE_CUE,
+    TV_MODE_FOLLOW,
     URL_ADMIN_PANEL_JS,
+    URL_PLAY,
     URL_SIDEBAR_ICON_JS,
     URL_TV,
     VERSION,
@@ -29,30 +39,62 @@ from .const import (
 from .coordinator import QuizRoomsCoordinator
 from .engine import EngineError
 from .network_guard import create_network_guard_middleware
+from .stage_effects import StageEffectError
 from .tv_launcher import TVLaunchError, async_open_tv_dashboard_on_player
 from .views import register_views
 
 _LOGGER = logging.getLogger(__name__)
+_SUPPORTS_RESPONSE = getattr(ha_core, "SupportsResponse", None)
 
-SCHEMA_TV_SET_MODE = vol.Schema(
-    {
-        vol.Required("mode"): vol.In(ALLOWED_TV_MODES),
-        vol.Optional("room_code"): str,
-        vol.Optional("theme"): vol.In(ALLOWED_THEMES),
-    }
-)
-SCHEMA_CLOSE_ROOM = vol.Schema({vol.Required("room_code"): str})
-SCHEMA_PAUSE_ROOM = vol.Schema(
+SCHEMA_CONTROL_ROOM = vol.Schema(
     {
         vol.Required("room_code"): str,
-        vol.Optional("paused"): bool,
+        vol.Required("action"): vol.In(ALLOWED_ROOM_CONTROL_ACTIONS),
+        vol.Optional("reason"): str,
     }
 )
-SCHEMA_RELOAD_PACKS = vol.Schema({})
 SCHEMA_OPEN_TV_DASHBOARD = vol.Schema(
     {
         vol.Required("entity_id"): str,
         vol.Optional("url"): str,
+    }
+)
+SCHEMA_TRIGGER_STAGE_CUE = vol.Schema(
+    {
+        vol.Required("effect"): vol.In(ALLOWED_STAGE_CUES),
+        vol.Optional("language"): vol.In(ALLOWED_SPEAKER_LANGUAGES),
+    }
+)
+SCHEMA_GET_ACTIVE_ROOMS = vol.Schema(
+    {
+        vol.Optional("status"): vol.In(("all", "lobby", "in_progress", "finished")),
+        vol.Optional("visibility"): vol.In(("all", "public", "private")),
+        vol.Optional("kids_mode"): bool,
+    }
+)
+SCHEMA_GET_PACKS = vol.Schema(
+    {
+        vol.Optional("language"): str,
+        vol.Optional("audience"): vol.In(("all", "standard", "kids")),
+        vol.Optional("open_ended"): bool,
+    }
+)
+SCHEMA_CREATE_ROOM = vol.Schema(
+    {
+        vol.Required("pack_ids"): vol.Any([str], str),
+        vol.Optional("room_name"): str,
+        vol.Optional("host_nickname", default="Home Assistant"): str,
+        vol.Optional("round_count"): int,
+        vol.Optional("timer_seconds"): vol.In(ALLOWED_TIMERS),
+        vol.Optional("difficulty"): vol.In(ALLOWED_ROOM_DIFFICULTIES),
+        vol.Optional("visibility"): vol.In(ALLOWED_VISIBILITIES),
+        vol.Optional("kids_mode"): bool,
+        vol.Optional("kids_try_again"): bool,
+        vol.Optional("kids_auto_advance"): bool,
+        vol.Optional("bonus_round"): bool,
+        vol.Optional("arm_stage", default=False): bool,
+        vol.Optional("follow_on_tv", default=False): bool,
+        vol.Optional("tv_entity_id"): str,
     }
 )
 
@@ -120,40 +162,47 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         config={"domain": DOMAIN},
     )
 
-    # Register HA Services
-    async def handle_tv_set_mode(call: ServiceCall) -> None:
+    # Register streamlined HA Actions (Services)
+    def _register_service(
+        service_name: str, handler: Any, schema: vol.Schema, supports_response: Any = None
+    ) -> None:
+        if supports_response is not None:
+            try:
+                hass.services.async_register(
+                    DOMAIN,
+                    service_name,
+                    handler,
+                    schema=schema,
+                    supports_response=supports_response,
+                )
+                return
+            except TypeError:
+                pass
+        hass.services.async_register(DOMAIN, service_name, handler, schema=schema)
+
+    async def handle_control_room(call: ServiceCall) -> None:
+        code = str(call.data["room_code"]).strip().upper()
+        action = str(call.data["action"]).strip().lower()
         try:
-            await coordinator.async_set_tv_mode(
-                mode=call.data["mode"],
-                room_code=call.data.get("room_code"),
-                theme=call.data.get("theme"),
-                is_admin=True,
-            )
+            if action == "start":
+                await coordinator.async_start_game(code, is_admin=True)
+            elif action == "pause":
+                await coordinator.async_pause_room(code, paused=True, is_admin=True)
+            elif action == "resume":
+                await coordinator.async_pause_room(code, paused=False, is_admin=True)
+            elif action == "toggle_pause":
+                await coordinator.async_pause_room(code, paused=None, is_admin=True)
+            elif action == "next_step":
+                await coordinator.async_next_step(code, is_admin=True)
+            elif action == "play_again":
+                await coordinator.async_play_again(code, is_admin=True)
+            elif action == "close":
+                reason = str(call.data.get("reason") or "Room closed via Home Assistant.")
+                await coordinator.async_close_room(code, is_admin=True, reason=reason)
+            else:
+                raise HomeAssistantError(f"Unsupported room control action '{action}'.")
         except EngineError as err:
             raise HomeAssistantError(err.message) from err
-
-    async def handle_close_room(call: ServiceCall) -> None:
-        try:
-            await coordinator.async_close_room(
-                call.data["room_code"],
-                is_admin=True,
-                reason="Room closed via Home Assistant service.",
-            )
-        except EngineError as err:
-            raise HomeAssistantError(err.message) from err
-
-    async def handle_pause_room(call: ServiceCall) -> None:
-        try:
-            await coordinator.async_pause_room(
-                call.data["room_code"],
-                paused=call.data.get("paused"),
-                is_admin=True,
-            )
-        except EngineError as err:
-            raise HomeAssistantError(err.message) from err
-
-    async def handle_reload_packs(call: ServiceCall) -> None:
-        await coordinator.async_reload_packs()
 
     async def handle_open_tv_dashboard(call: ServiceCall) -> None:
         target_url = call.data.get("url") or f"{coordinator.resolve_lan_base_url()}{URL_TV}"
@@ -166,24 +215,137 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         except TVLaunchError as err:
             raise HomeAssistantError(err.message) from err
 
-    hass.services.async_register(
-        DOMAIN, SERVICE_TV_SET_MODE, handle_tv_set_mode, schema=SCHEMA_TV_SET_MODE
-    )
-    hass.services.async_register(
-        DOMAIN,
-        SERVICE_OPEN_TV_DASHBOARD,
-        handle_open_tv_dashboard,
-        schema=SCHEMA_OPEN_TV_DASHBOARD,
-    )
-    hass.services.async_register(
-        DOMAIN, SERVICE_CLOSE_ROOM, handle_close_room, schema=SCHEMA_CLOSE_ROOM
-    )
-    hass.services.async_register(
-        DOMAIN, SERVICE_PAUSE_ROOM, handle_pause_room, schema=SCHEMA_PAUSE_ROOM
-    )
-    hass.services.async_register(
-        DOMAIN, SERVICE_RELOAD_PACKS, handle_reload_packs, schema=SCHEMA_RELOAD_PACKS
-    )
+    async def handle_trigger_stage_cue(call: ServiceCall) -> None:
+        try:
+            await coordinator.async_run_stage_test(
+                str(call.data["effect"]),
+                language=call.data.get("language"),
+            )
+        except StageEffectError as err:
+            raise HomeAssistantError(err.message) from err
+
+    async def handle_get_active_rooms(call: ServiceCall) -> dict[str, Any]:
+        status_filter = str(call.data.get("status") or "all").strip().lower()
+        vis_filter = str(call.data.get("visibility") or "all").strip().lower()
+        kids_filter = call.data.get("kids_mode")
+        armed_code = coordinator.stage_room_code
+        tv_followed_code = (
+            coordinator.tv_state.room_code
+            if coordinator.tv_state.mode == TV_MODE_FOLLOW
+            else None
+        )
+        rooms_out: list[dict[str, Any]] = []
+        for r in coordinator.engine.serialize_admin_rooms():
+            if status_filter != "all" and r.get("status") != status_filter:
+                continue
+            if vis_filter != "all" and r.get("visibility") != vis_filter:
+                continue
+            if kids_filter is not None and bool(r.get("kids_mode")) != bool(kids_filter):
+                continue
+            entry_dict = dict(r)
+            entry_dict["stage_active"] = bool(armed_code and r.get("code") == armed_code)
+            entry_dict["is_tv_followed"] = bool(tv_followed_code and r.get("code") == tv_followed_code)
+            rooms_out.append(entry_dict)
+        return {
+            "active_count": len(rooms_out),
+            "max_rooms": coordinator.engine.max_rooms,
+            "room_codes": [r["code"] for r in rooms_out],
+            "stage_room_code": armed_code,
+            "tv": coordinator.serialize_tv_state(),
+            "rooms": rooms_out,
+        }
+
+    async def handle_get_packs(call: ServiceCall) -> dict[str, Any]:
+        lang_filter = str(call.data.get("language") or "").strip().lower()
+        aud_filter = str(call.data.get("audience") or "all").strip().lower()
+        open_filter = call.data.get("open_ended")
+        packs_out: list[dict[str, Any]] = []
+        for pack in coordinator.pack_registry.list_packs():
+            if lang_filter and pack.language.lower() != lang_filter:
+                continue
+            if aud_filter == "kids" and pack.audience != AUDIENCE_KIDS:
+                continue
+            if aud_filter == "standard" and pack.audience == AUDIENCE_KIDS:
+                continue
+            if open_filter is not None and bool(pack.open_ended) != bool(open_filter):
+                continue
+            packs_out.append(
+                {
+                    "pack_id": pack.pack_id,
+                    "title": pack.title,
+                    "language": pack.language,
+                    "audience": pack.audience,
+                    "age_range": pack.age_range,
+                    "question_count": len(pack.questions),
+                    "open_ended": pack.open_ended,
+                    "is_builtin": pack.is_builtin,
+                }
+            )
+        return {
+            "count": len(packs_out),
+            "pack_ids": [p["pack_id"] for p in packs_out],
+            "packs": packs_out,
+        }
+
+    async def handle_create_room(call: ServiceCall) -> dict[str, Any]:
+        raw_packs = call.data["pack_ids"]
+        pack_ids = [raw_packs] if isinstance(raw_packs, str) else list(raw_packs)
+        host_sess = f"ha_svc_{secrets.token_hex(8)}"
+        try:
+            room, _sess, _host_tok = coordinator.engine.create_room(
+                host_session_token=host_sess,
+                host_nickname=str(call.data.get("host_nickname") or "Home Assistant"),
+                room_name=call.data.get("room_name"),
+                pack_ids=pack_ids,
+                round_count=call.data.get("round_count"),
+                timer_seconds=call.data.get("timer_seconds"),
+                difficulty=call.data.get("difficulty"),
+                visibility=call.data.get("visibility"),
+                kids_mode=call.data.get("kids_mode"),
+                kids_try_again=call.data.get("kids_try_again"),
+                kids_auto_advance=call.data.get("kids_auto_advance"),
+                bonus_round=call.data.get("bonus_round"),
+            )
+            stage_armed = False
+            if bool(call.data.get("arm_stage", False)):
+                await coordinator.async_set_stage_room(room.code)
+                stage_armed = True
+            elif bool(call.data.get("follow_on_tv", False)):
+                await coordinator.async_set_tv_mode(
+                    mode=TV_MODE_FOLLOW, room_code=room.code, is_admin=True
+                )
+
+            base_url = coordinator.resolve_lan_base_url()
+            tv_url = f"{base_url}{URL_TV}" if base_url else URL_TV
+            join_url = f"{base_url}{URL_PLAY}?code={room.code}" if base_url else f"{URL_PLAY}?code={room.code}"
+
+            tv_entity_id = call.data.get("tv_entity_id")
+            if tv_entity_id:
+                await async_open_tv_dashboard_on_player(
+                    hass, entity_id=str(tv_entity_id), tv_url=tv_url
+                )
+
+            await coordinator.broadcast_lobby_and_tv()
+            coordinator.notify_entities()
+            return {
+                "room_code": room.code,
+                "room_name": room.settings.room_name,
+                "join_url": join_url,
+                "tv_url": tv_url,
+                "stage_armed": stage_armed,
+            }
+        except (EngineError, StageEffectError, TVLaunchError) as err:
+            raise HomeAssistantError(err.message) from err
+
+    sr_only = getattr(_SUPPORTS_RESPONSE, "ONLY", None)
+    sr_optional = getattr(_SUPPORTS_RESPONSE, "OPTIONAL", None)
+
+    _register_service(SERVICE_CONTROL_ROOM, handle_control_room, SCHEMA_CONTROL_ROOM)
+    _register_service(SERVICE_OPEN_TV_DASHBOARD, handle_open_tv_dashboard, SCHEMA_OPEN_TV_DASHBOARD)
+    _register_service(SERVICE_TRIGGER_STAGE_CUE, handle_trigger_stage_cue, SCHEMA_TRIGGER_STAGE_CUE)
+    _register_service(SERVICE_GET_ACTIVE_ROOMS, handle_get_active_rooms, SCHEMA_GET_ACTIVE_ROOMS, sr_only)
+    _register_service(SERVICE_GET_PACKS, handle_get_packs, SCHEMA_GET_PACKS, sr_only)
+    _register_service(SERVICE_CREATE_ROOM, handle_create_room, SCHEMA_CREATE_ROOM, sr_optional)
 
     # Dynamic OptionsFlow update listener (no restart required)
     async def _async_options_updated(hass_inst: HomeAssistant, updated_entry: ConfigEntry) -> None:
@@ -209,11 +371,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await coordinator.async_shutdown()
 
     for service in (
-        SERVICE_TV_SET_MODE,
+        SERVICE_CONTROL_ROOM,
         SERVICE_OPEN_TV_DASHBOARD,
-        SERVICE_CLOSE_ROOM,
-        SERVICE_PAUSE_ROOM,
-        SERVICE_RELOAD_PACKS,
+        SERVICE_TRIGGER_STAGE_CUE,
+        SERVICE_GET_ACTIVE_ROOMS,
+        SERVICE_GET_PACKS,
+        SERVICE_CREATE_ROOM,
     ):
         if hass.services.has_service(DOMAIN, service):
             hass.services.async_remove(DOMAIN, service)
