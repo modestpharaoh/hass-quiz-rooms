@@ -269,11 +269,52 @@ def _install_test_stubs() -> None:
 
         class SensorStateClass:
             MEASUREMENT = "measurement"
+            TOTAL_INCREASING = "total_increasing"
+
+        class SensorDeviceClass:
+            DURATION = "duration"
+            TIMESTAMP = "timestamp"
+
+        ha_store = types.ModuleType("homeassistant.helpers.storage")
+
+        class Store:
+            def __init__(self, hass: Any, version: int, key: str) -> None:
+                self.hass = hass
+                self.version = version
+                self.key = key
+
+            async def async_load(self) -> Any:
+                bucket = getattr(self.hass, "data", {}).get("_mock_storage", {}) if hasattr(self.hass, "data") else {}
+                return bucket.get(self.key)
+
+            async def async_save(self, data: Any) -> None:
+                if hasattr(self.hass, "data") and isinstance(self.hass.data, dict):
+                    self.hass.data.setdefault("_mock_storage", {})[self.key] = data
+
+        ha_store.Store = Store
+        ha_helpers.storage = ha_store
+
+        ha_event = types.ModuleType("homeassistant.helpers.event")
+
+        def async_track_state_change_event(hass: Any, entity_ids: Any, action: Any) -> Any:
+            listeners = hass.data.setdefault("_state_change_listeners", []) if hasattr(hass, "data") else []
+            entry = (list(entity_ids), action)
+            listeners.append(entry)
+
+            def _unsub() -> None:
+                if entry in listeners:
+                    listeners.remove(entry)
+
+            return _unsub
+
+        ha_event.async_track_state_change_event = async_track_state_change_event
+        ha_helpers.event = ha_event
 
         ha_num.NumberEntity = NumberEntity
         ha_num.NumberMode = NumberMode
         ha_sens.SensorEntity = SensorEntity
         ha_sens.SensorStateClass = SensorStateClass
+        ha_sens.SensorDeviceClass = SensorDeviceClass
         ha_ep.AddEntitiesCallback = Any
         ha_rs.RestoreEntity = RestoreEntity
         ha_fe.async_remove_panel = lambda hass, path: None
@@ -316,6 +357,8 @@ def _install_test_stubs() -> None:
             ("homeassistant.helpers.entity_platform", ha_ep),
             ("homeassistant.helpers.restore_state", ha_rs),
             ("homeassistant.helpers.selector", ha_sel),
+            ("homeassistant.helpers.storage", ha_store),
+            ("homeassistant.helpers.event", ha_event),
         ]:
             sys.modules[name] = mod
 

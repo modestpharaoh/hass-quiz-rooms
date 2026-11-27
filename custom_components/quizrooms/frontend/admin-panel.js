@@ -22,6 +22,10 @@ class QuizRoomsAdminPanel extends HTMLElement {
     this._stageDirty = false;
     this._stageRendered = false;
     this._lastStageSig = null;
+    this._scheduleDraft = null;
+    this._scheduleDirty = false;
+    this._savingSchedule = false;
+    this._lastScheduleSig = null;
     this._lastPacksSig = null;
     this._lightFilter = "";
     this._packSearch = "";
@@ -80,14 +84,14 @@ class QuizRoomsAdminPanel extends HTMLElement {
   _loadActiveTab() {
     try {
       const saved = localStorage.getItem(ADMIN_TAB_KEY);
-      return ["live", "stage", "packs"].includes(saved) ? saved : "live";
+      return ["live", "stage", "schedule", "packs"].includes(saved) ? saved : "live";
     } catch (_) {
       return "live";
     }
   }
 
   _setActiveTab(tab) {
-    if (!["live", "stage", "packs"].includes(tab)) return;
+    if (!["live", "stage", "schedule", "packs"].includes(tab)) return;
     this._activeTab = tab;
     try { localStorage.setItem(ADMIN_TAB_KEY, tab); } catch (_) {}
     this._applyActiveTab();
@@ -98,6 +102,7 @@ class QuizRoomsAdminPanel extends HTMLElement {
     const panels = {
       live: this.shadowRoot.getElementById("admin-live-mount"),
       stage: this.shadowRoot.getElementById("admin-stage-mount"),
+      schedule: this.shadowRoot.getElementById("admin-schedule-mount"),
       packs: this.shadowRoot.getElementById("admin-packs-mount"),
     };
     Object.entries(panels).forEach(([key, el]) => {
@@ -140,7 +145,7 @@ class QuizRoomsAdminPanel extends HTMLElement {
 
   async _fetchState(opts = {}) {
     if (!this._hass) return;
-    if (this._savingStage && !opts.fromSave) return;
+    if ((this._savingStage || this._savingSchedule) && !opts.fromSave) return;
     const reqSeq = (this._fetchSeq = (this._fetchSeq || 0) + 1);
     try {
       const resp = await this._hass.fetchWithAuth("/quizrooms/api/admin/state");
@@ -148,7 +153,7 @@ class QuizRoomsAdminPanel extends HTMLElement {
       const nextState = await resp.json();
       // Discard stale out-of-order responses or background polls that raced with a save
       if (reqSeq !== this._fetchSeq) return;
-      if (this._savingStage && !opts.fromSave) return;
+      if ((this._savingStage || this._savingSchedule) && !opts.fromSave) return;
       this._state = nextState;
       if (this._state && this._state.stage_effects && this._state.stage_effects.config) {
         const serverCfg = this._state.stage_effects.config;
@@ -156,6 +161,14 @@ class QuizRoomsAdminPanel extends HTMLElement {
           this._stageDraft = JSON.parse(JSON.stringify(serverCfg));
         } else if (!this._stageDirty && JSON.stringify(this._stageDraft) !== JSON.stringify(serverCfg)) {
           this._stageDraft = JSON.parse(JSON.stringify(serverCfg));
+        }
+      }
+      if (this._state && this._state.access_schedule && this._state.access_schedule.config) {
+        const schedCfg = this._state.access_schedule.config;
+        if (!this._scheduleDraft) {
+          this._scheduleDraft = JSON.parse(JSON.stringify(schedCfg));
+        } else if (!this._scheduleDirty && JSON.stringify(this._scheduleDraft) !== JSON.stringify(schedCfg)) {
+          this._scheduleDraft = JSON.parse(JSON.stringify(schedCfg));
         }
       }
       this._renderContent(opts);
@@ -192,6 +205,147 @@ class QuizRoomsAdminPanel extends HTMLElement {
     const tabDot = this.shadowRoot.getElementById("tab-stage-dirty-dot");
     if (tabDot) {
       tabDot.classList.toggle("hidden", !dirty);
+    }
+
+    const schedDirty = Boolean(this._scheduleDirty);
+    const schedBadge = this.shadowRoot.getElementById("schedule-sync-badge");
+    if (schedBadge) {
+      schedBadge.textContent = schedDirty ? "Unsaved Changes" : "Synced";
+      schedBadge.className = schedDirty ? "badge badge-warn" : "badge badge-ok";
+    }
+    const schedSaveBtn = this.shadowRoot.getElementById("schedule-save-btn");
+    if (schedSaveBtn) {
+      schedSaveBtn.classList.toggle("btn-dirty-pulse", schedDirty);
+    }
+    const schedDiscardBtn = this.shadowRoot.getElementById("schedule-discard-btn");
+    if (schedDiscardBtn) {
+      schedDiscardBtn.disabled = !schedDirty;
+      schedDiscardBtn.classList.toggle("hidden", !schedDirty);
+    }
+    const schedDot = this.shadowRoot.getElementById("tab-schedule-dirty-dot");
+    if (schedDot) {
+      schedDot.classList.toggle("hidden", !schedDirty);
+    }
+  }
+
+  _getScheduleData() {
+    const raw = (this._state && this._state.access_schedule) || {};
+    return {
+      config: raw.config || {
+        enabled: true,
+        schedule_enabled: false,
+        schedule_source: "weekly",
+        ha_schedule_entity: "",
+        lockdown_scope: "all",
+        closing_policy: "finish_current_game",
+        closing_warning_minutes: 5,
+        grace_max_minutes: 15,
+        daily_limit_minutes: 0,
+        bonus_step_minutes: 15,
+        custom_closed_message: "",
+        weekly: {
+          mon: { enabled: true, windows: [{ start: "16:00", end: "19:00" }] },
+          tue: { enabled: true, windows: [{ start: "16:00", end: "19:00" }] },
+          wed: { enabled: true, windows: [{ start: "16:00", end: "19:00" }] },
+          thu: { enabled: true, windows: [{ start: "16:00", end: "19:00" }] },
+          fri: { enabled: true, windows: [{ start: "15:00", end: "21:00" }] },
+          sat: { enabled: true, windows: [{ start: "10:00", end: "21:00" }] },
+          sun: { enabled: true, windows: [{ start: "10:00", end: "20:00" }] },
+        },
+      },
+      runtime: raw.runtime || { playtime_seconds: 0, bonus_minutes_today: 0, games_played_today: 0, override_mode: "none" },
+      availability: raw.availability || { open: true, state_detail: "open", reason: "open", daily_minutes_used: 0, daily_limit_minutes: 0 },
+      ha_schedules: Array.isArray(raw.ha_schedules) ? raw.ha_schedules : [],
+    };
+  }
+
+  _getOrInitScheduleDraft() {
+    if (!this._scheduleDraft) {
+      this._scheduleDraft = JSON.parse(JSON.stringify(this._getScheduleData().config));
+    }
+    return this._scheduleDraft;
+  }
+
+  _markScheduleDirty() {
+    this._scheduleDirty = true;
+    this._syncDirtyUI();
+  }
+
+  _discardScheduleChanges() {
+    this._scheduleDraft = JSON.parse(JSON.stringify(this._getScheduleData().config));
+    this._scheduleDirty = false;
+    this._syncDirtyUI();
+    this._renderScheduleSection(true);
+    this._setBanner("Discarded unsaved Access & Schedule changes.", false);
+  }
+
+  async _saveScheduleConfig(btnEl = null) {
+    const draft = this._getOrInitScheduleDraft();
+    if (!draft || this._savingSchedule) return;
+    this._savingSchedule = true;
+    const origLabel = btnEl ? btnEl.textContent : "";
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.textContent = "Saving…";
+    }
+    try {
+      const resp = await this._hass.fetchWithAuth("/quizrooms/api/admin/schedule", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ config: JSON.parse(JSON.stringify(draft)) }),
+      });
+      const body = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        this._setBanner(body.message || "Failed to save schedule settings", true);
+      } else {
+        this._scheduleDirty = false;
+        if (body.config) this._scheduleDraft = JSON.parse(JSON.stringify(body.config));
+        this._syncDirtyUI();
+        this._setBanner(body.message || "Access & schedule settings saved.", false);
+      }
+      await this._fetchState({ forceSchedule: true, fromSave: true });
+    } catch (err) {
+      this._setBanner("Failed to save schedule: " + err.message, true);
+    } finally {
+      this._savingSchedule = false;
+      if (btnEl && btnEl.isConnected) {
+        btnEl.disabled = false;
+        btnEl.textContent = origLabel || "Save Schedule Settings";
+      }
+    }
+  }
+
+  async _scheduleOverrideAction(payload, btnEl = null) {
+    const origLabel = btnEl ? btnEl.textContent : "";
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.textContent = "Updating…";
+    }
+    try {
+      const resp = await this._hass.fetchWithAuth("/quizrooms/api/admin/schedule/override", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const body = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        this._setBanner(body.message || "Access override failed", true);
+      } else {
+        if (body.config && !this._scheduleDirty) {
+          this._scheduleDraft = JSON.parse(JSON.stringify(body.config));
+        } else if (body.config && typeof body.config.enabled === "boolean" && this._scheduleDraft) {
+          this._scheduleDraft.enabled = body.config.enabled;
+        }
+        this._setBanner(body.message || "Access status updated.", false);
+      }
+      await this._fetchState({ forceSchedule: true, forceLive: true });
+    } catch (err) {
+      this._setBanner("Access action failed: " + err.message, true);
+    } finally {
+      if (btnEl && btnEl.isConnected) {
+        btnEl.disabled = false;
+        btnEl.textContent = origLabel;
+      }
     }
   }
 
@@ -396,7 +550,9 @@ class QuizRoomsAdminPanel extends HTMLElement {
 
   async _reloadPacks() {
     try {
-      await this._hass.callService("quizrooms", "reload_packs", {});
+      await this._hass.callService("button", "press", {
+        entity_id: "button.quizrooms_reload_packs",
+      });
       this._packPreviewCache = {};
       this._setBanner("Trivia packs reloaded from disk.", false);
       await this._fetchState({ forcePacks: true });
@@ -694,7 +850,22 @@ class QuizRoomsAdminPanel extends HTMLElement {
         .vol-preset-btn.active { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
         .hidden { display: none !important; }
         .version-badge { display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px; font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.74rem; font-weight: 800; color: var(--accent); background: rgba(45,212,191,0.12); border: 1px solid var(--accent); vertical-align: middle; letter-spacing: 0.02em; }
-        .tabs-bar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 5px; border-radius: 14px; background: var(--card2); border: 1px solid var(--border); margin-bottom: 16px; box-shadow: inset 0 1px 2px rgba(0,0,0,0.06); }
+        .tabs-bar { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; padding: 5px; border-radius: 14px; background: var(--card2); border: 1px solid var(--border); margin-bottom: 16px; box-shadow: inset 0 1px 2px rgba(0,0,0,0.06); }
+        .master-access-btn { display: inline-flex; align-items: center; gap: 7px; padding: 8px 13px; border-radius: 999px; font-weight: 800; font-size: 0.82rem; border: 1px solid var(--border); background: var(--card); color: var(--text); cursor: pointer; }
+        .master-access-btn.is-open { border-color: var(--ok); background: rgba(5,150,105,0.14); color: var(--ok); }
+        .master-access-btn.is-warn { border-color: var(--warn); background: rgba(217,119,6,0.16); color: var(--warn); }
+        .master-access-btn.is-closed { border-color: var(--err); background: rgba(225,29,72,0.16); color: var(--err); }
+        .sched-meter-track { height: 10px; border-radius: 999px; background: var(--border); overflow: hidden; margin-top: 6px; }
+        .sched-meter-fill { height: 100%; border-radius: 999px; background: var(--accent); transition: width 0.2s ease; }
+        .sched-meter-fill.warn { background: var(--warn); }
+        .sched-meter-fill.full { background: var(--err); }
+        .week-grid { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+        .week-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-radius: 12px; background: var(--card); border: 1px solid var(--border); }
+        .week-row.disabled { opacity: 0.62; }
+        .week-day-toggle { min-width: 112px; display: inline-flex; align-items: center; gap: 8px; font-weight: 800; font-size: 0.88rem; cursor: pointer; padding-top: 5px; }
+        .week-windows { display: flex; flex-direction: column; gap: 6px; flex: 1 1 260px; }
+        .win-row { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+        .time-inp { padding: 5px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--card2); color: var(--text); font-family: ui-monospace, monospace; font-weight: 700; font-size: 0.84rem; }
         .tab-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-width: 0; padding: 10px 12px; border-radius: 10px; border: 1px solid transparent; background: transparent; color: var(--text); opacity: 0.78; font-weight: 800; font-size: 0.88rem; cursor: pointer; transition: background 0.14s, color 0.14s, opacity 0.14s, box-shadow 0.14s; white-space: nowrap; touch-action: manipulation; }
         .tab-btn:hover { background: var(--card); opacity: 1; border-color: var(--border); }
         .tab-btn.active { background: var(--accent); color: var(--accent-ink); opacity: 1; border-color: transparent; box-shadow: 0 3px 10px rgba(0,0,0,0.18); }
@@ -780,6 +951,9 @@ class QuizRoomsAdminPanel extends HTMLElement {
               </div>
             </div>
             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <button type="button" id="admin-master-access-btn" class="master-access-btn is-open" title="Click to toggle global QuizRooms Open / Closed switch">
+                <span id="admin-master-access-label">● Open</span>
+              </button>
               <a class="btn" href="/quizrooms/play" target="_blank" rel="noopener">Open Player Lobby ↗</a>
               <a class="btn" href="/quizrooms/tv" target="_blank" rel="noopener">Open TV Dashboard ↗</a>
               <div class="theme-pill" role="group" aria-label="Theme">
@@ -802,6 +976,11 @@ class QuizRoomsAdminPanel extends HTMLElement {
               <span class="tab-label-short">Stage</span>
               <span id="tab-stage-dirty-dot" class="tab-dirty-dot hidden" title="Unsaved changes"></span>
             </button>
+            <button type="button" class="tab-btn" role="tab" data-tab="schedule" aria-selected="false">
+              <span class="tab-label-full">Access &amp; Schedule</span>
+              <span class="tab-label-short">Schedule</span>
+              <span id="tab-schedule-dirty-dot" class="tab-dirty-dot hidden" title="Unsaved changes"></span>
+            </button>
             <button type="button" class="tab-btn" role="tab" data-tab="packs" aria-selected="false">
               <span class="tab-label-full">Packs &amp; Import</span>
               <span class="tab-label-short">Packs</span>
@@ -810,6 +989,7 @@ class QuizRoomsAdminPanel extends HTMLElement {
           </nav>
           <div id="admin-live-mount" class="tab-panel"><div class="card">Loading QuizRooms state…</div></div>
           <div id="admin-stage-mount" class="tab-panel"></div>
+          <div id="admin-schedule-mount" class="tab-panel"></div>
           <div id="admin-packs-mount" class="tab-panel"></div>
         </div>
         <div id="admin-qr-modal-mount"></div>
@@ -822,6 +1002,13 @@ class QuizRoomsAdminPanel extends HTMLElement {
     this.shadowRoot.querySelectorAll(".tab-btn").forEach((btn) => {
       btn.addEventListener("click", () => this._setActiveTab(btn.dataset.tab));
     });
+    const masterBtn = this.shadowRoot.getElementById("admin-master-access-btn");
+    if (masterBtn) {
+      masterBtn.addEventListener("click", () => {
+        const curEnabled = Boolean(this._getScheduleData().config.enabled);
+        this._scheduleOverrideAction({ action: "toggle_enabled", enabled: !curEnabled }, masterBtn);
+      });
+    }
     this._applyActiveTab();
   }
 
@@ -830,6 +1017,7 @@ class QuizRoomsAdminPanel extends HTMLElement {
     this._renderKpis();
     this._renderLiveSection(Boolean(opts.forceLive));
     this._renderStageSection(Boolean(opts.forceStage));
+    this._renderScheduleSection(Boolean(opts.forceSchedule));
     this._renderPacksSection(Boolean(opts.forcePacks));
     this._renderQrModal();
     this._syncDirtyUI();
@@ -850,6 +1038,31 @@ class QuizRoomsAdminPanel extends HTMLElement {
     if (liveCountEl) liveCountEl.textContent = String(st.active_rooms || 0);
     const packsCountEl = this.shadowRoot.getElementById("tab-packs-count");
     if (packsCountEl) packsCountEl.textContent = String((st.packs || []).length);
+
+    const schedData = this._getScheduleData();
+    const avail = schedData.availability || {};
+    const masterEnabled = Boolean(schedData.config.enabled);
+    const masterBtn = this.shadowRoot.getElementById("admin-master-access-btn");
+    const masterLbl = this.shadowRoot.getElementById("admin-master-access-label");
+    if (masterBtn && masterLbl) {
+      let cls = "master-access-btn ";
+      let txt = "● Open";
+      if (!masterEnabled) {
+        cls += "is-closed";
+        txt = "● Disabled (Click to Enable)";
+      } else if (avail.state_detail === "closed") {
+        cls += "is-closed";
+        txt = "● Closed (Schedule/Limit)";
+      } else if (avail.state_detail === "closing_soon" || avail.state_detail === "grace_finishing") {
+        cls += "is-warn";
+        txt = avail.state_detail === "grace_finishing" ? "● Finishing Game" : "● Closing Soon";
+      } else {
+        cls += "is-open";
+        txt = "● Open (Click to Close)";
+      }
+      masterBtn.className = cls;
+      masterLbl.textContent = txt;
+    }
 
     mount.innerHTML = `
       <div class="grid-kpi">
@@ -1606,6 +1819,450 @@ class QuizRoomsAdminPanel extends HTMLElement {
     mount.querySelectorAll("[data-stage-test]").forEach((btn) => {
       btn.addEventListener("click", () => {
         this._testStageEffect(btn.dataset.stageTest, btn);
+      });
+    });
+  }
+
+  _renderScheduleSection(force = false) {
+    const mount = this.shadowRoot && this.shadowRoot.getElementById("admin-schedule-mount");
+    if (!mount || !this._state) return;
+    if (!force && (this._scheduleDirty || this._isInteractingInside(mount))) return;
+
+    const data = this._getScheduleData();
+    const draft = this._getOrInitScheduleDraft();
+    const avail = data.availability || {};
+    const rt = data.runtime || {};
+    const haSchedules = data.ha_schedules || [];
+
+    const sig = JSON.stringify({
+      draft,
+      detail: avail.state_detail,
+      reason: avail.reason,
+      used: avail.daily_minutes_used,
+      bonus: avail.bonus_minutes_today,
+      games: avail.games_played_today,
+      ovMode: avail.override_mode,
+      ovUntil: avail.override_until,
+      nextOpen: avail.next_open_at,
+      nextClose: avail.next_close_at,
+      haScheds: haSchedules.map((h) => `${h.entity_id}:${h.state}`),
+    });
+    if (!force && sig === this._lastScheduleSig) return;
+    this._lastScheduleSig = sig;
+
+    const daysMeta = [
+      ["mon", "Monday"],
+      ["tue", "Tuesday"],
+      ["wed", "Wednesday"],
+      ["thu", "Thursday"],
+      ["fri", "Friday"],
+      ["sat", "Saturday"],
+      ["sun", "Sunday"],
+    ];
+
+    const fmtTs = (iso) => {
+      if (!iso) return "—";
+      try {
+        return new Date(iso).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
+      } catch (_) {
+        return String(iso);
+      }
+    };
+
+    const usedMin = Number(avail.daily_minutes_used || 0);
+    const limitMin = Number(draft.daily_limit_minutes || 0);
+    const bonusMin = Number(avail.bonus_minutes_today || 0);
+    const effBudget = limitMin > 0 ? limitMin + bonusMin : 0;
+    const pct = effBudget > 0 ? Math.min(100, Math.round((usedMin / effBudget) * 100)) : 0;
+    const meterCls = pct >= 100 ? "full" : pct >= 80 ? "warn" : "";
+
+    const stateBadgeCls =
+      avail.state_detail === "open"
+        ? "badge-ok"
+        : avail.state_detail === "closing_soon" || avail.state_detail === "grace_finishing"
+        ? "badge-warn"
+        : "badge-err";
+
+    const statusLabelMap = {
+      open: "Open",
+      closing_soon: "Closing Soon",
+      grace_finishing: "Finishing Active Game",
+      closed: "Closed",
+    };
+
+    const weekRowsHtml = daysMeta
+      .map(([dKey, dLabel]) => {
+        const dayObj = (draft.weekly && draft.weekly[dKey]) || { enabled: true, windows: [] };
+        const wins = Array.isArray(dayObj.windows) ? dayObj.windows : [];
+        const winRows = wins.length
+          ? wins
+              .map(
+                (w, idx) => `
+              <div class="win-row">
+                <input type="time" class="time-inp" data-sched-time="${dKey}:${idx}:start" value="${this._esc(w.start || "16:00")}" ${dayObj.enabled ? "" : "disabled"} />
+                <span class="sub">to</span>
+                <input type="time" class="time-inp" data-sched-time="${dKey}:${idx}:end" value="${this._esc(w.end === "24:00" ? "23:59" : (w.end || "19:00"))}" ${dayObj.enabled ? "" : "disabled"} />
+                ${wins.length > 1 ? `<button type="button" class="btn" style="padding:4px 8px;font-size:0.76rem;" data-sched-rm-win="${dKey}:${idx}" ${dayObj.enabled ? "" : "disabled"} title="Remove window">✕</button>` : ""}
+              </div>`
+              )
+              .join("")
+          : `<span class="sub">No open windows (closed all day)</span>`;
+        return `
+          <div class="week-row ${dayObj.enabled ? "" : "disabled"}">
+            <label class="week-day-toggle">
+              <input type="checkbox" data-sched-day-en="${dKey}" ${dayObj.enabled ? "checked" : ""} />
+              <span>${dLabel}</span>
+            </label>
+            <div class="week-windows">${winRows}</div>
+            <button type="button" class="btn" style="padding:5px 10px;font-size:0.78rem;" data-sched-add-win="${dKey}" ${!dayObj.enabled || wins.length >= 3 ? "disabled" : ""}>+ Window</button>
+          </div>`;
+      })
+      .join("");
+
+    const limitPresets = [
+      [0, "Unlimited"],
+      [30, "30m"],
+      [45, "45m"],
+      [60, "60m"],
+      [90, "90m"],
+      [120, "120m"],
+    ];
+
+    mount.innerHTML = `
+      <section class="card">
+        <div class="row" style="margin-bottom:10px;">
+          <div>
+            <h2 style="margin:0;">Global Access &amp; Live Status</h2>
+            <p class="sub" style="margin-top:4px;">Control whether kids &amp; guests can play on <code>/quizrooms/play</code> and <code>/quizrooms/tv</code>, grant bonus passes, or track daily screen time.</p>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <span class="badge ${stateBadgeCls}" style="font-size:0.84rem;padding:4px 11px;">${this._esc(statusLabelMap[avail.state_detail] || avail.state_detail)}</span>
+            <span class="badge">${this._esc(avail.reason || "open")}</span>
+            <button type="button" class="btn ${draft.enabled ? "btn-danger" : "btn-primary"}" id="sched-master-toggle-btn">
+              ${draft.enabled ? "Close QuizRooms Now" : "Enable QuizRooms"}
+            </button>
+          </div>
+        </div>
+
+        <div class="stage-grid">
+          <div class="stage-box">
+            <div class="row">
+              <strong>Today's Active Playtime</strong>
+              <span class="badge">${usedMin} min${effBudget > 0 ? ` / ${effBudget} min` : " (Unlimited)"}</span>
+            </div>
+            ${effBudget > 0 ? `<div class="sched-meter-track"><div class="sched-meter-fill ${meterCls}" style="width:${pct}%;"></div></div>` : ""}
+            <div class="sub">
+              Games started today: <strong>${avail.games_played_today || 0}</strong>
+              ${bonusMin > 0 ? ` · Bonus granted today: <strong>+${bonusMin} min</strong>` : ""}
+              ${avail.next_close_at ? `<br/>Closes next: <strong>${this._esc(fmtTs(avail.next_close_at))}</strong>` : ""}
+              ${avail.next_open_at ? `<br/>Reopens next: <strong>${this._esc(fmtTs(avail.next_open_at))}</strong>` : ""}
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;">
+              <button type="button" class="btn" id="sched-reset-playtime-btn">Reset Today's Timer</button>
+            </div>
+          </div>
+
+          <div class="stage-box">
+            <div class="row">
+              <strong>Quick Parent Overrides</strong>
+              ${avail.override_mode && avail.override_mode !== "none" ? `<span class="badge badge-warn">${this._esc(avail.override_mode === "open_until" ? "Bonus Open" : "Locked")} until ${this._esc(fmtTs(avail.override_until))}</span>` : `<span class="sub">No active override</span>`}
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-primary" data-ov-bonus="15">+15m Bonus</button>
+              <button type="button" class="btn btn-primary" data-ov-bonus="30">+30m Bonus</button>
+              <button type="button" class="btn" data-ov-bonus="60">+60m Bonus</button>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-danger" data-ov-lock="60">Lock 1 hr</button>
+              <button type="button" class="btn btn-danger" data-ov-lock="120">Lock 2 hrs</button>
+              ${avail.override_mode && avail.override_mode !== "none" ? `<button type="button" class="btn" id="sched-clear-ov-btn">Clear Override</button>` : ""}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="row" style="margin-bottom:10px;">
+          <div>
+            <h2 style="margin:0;">Weekly Open-Hours Schedule</h2>
+            <p class="sub" style="margin-top:4px;">Define when QuizRooms is open each day of the week (1–3 windows/day), or link a native Home Assistant <code>schedule.*</code> helper.</p>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <span id="schedule-sync-badge" class="badge ${this._scheduleDirty ? "badge-warn" : "badge-ok"}">${this._scheduleDirty ? "Unsaved Changes" : "Synced"}</span>
+            <button type="button" id="schedule-discard-btn" class="btn ${this._scheduleDirty ? "" : "hidden"}" ${this._scheduleDirty ? "" : "disabled"}>Discard</button>
+            <button type="button" id="schedule-save-btn" class="btn btn-primary ${this._scheduleDirty ? "btn-dirty-pulse" : ""}">Save Schedule Settings</button>
+          </div>
+        </div>
+
+        <div class="stage-grid">
+          <div class="stage-box">
+            <label class="check-lbl">
+              <input type="checkbox" id="sched-enabled-chk" ${draft.schedule_enabled ? "checked" : ""} />
+              <span>Enforce Automatic Open-Hours Schedule</span>
+            </label>
+            <label class="field-lbl">
+              Schedule Source
+              <select id="sched-source-sel">
+                <option value="weekly" ${draft.schedule_source === "weekly" ? "selected" : ""}>Built-in Weekly Schedule (Mon–Sun)</option>
+                <option value="ha_schedule" ${draft.schedule_source === "ha_schedule" ? "selected" : ""}>Home Assistant schedule.* Helper</option>
+              </select>
+            </label>
+            ${
+              draft.schedule_source === "ha_schedule"
+                ? `<label class="field-lbl">
+                    Linked Home Assistant Schedule Entity
+                    <select id="sched-ha-entity-sel">
+                      <option value="">-- Choose schedule.* helper --</option>
+                      ${haSchedules
+                        .map(
+                          (h) => `<option value="${this._esc(h.entity_id)}" ${draft.ha_schedule_entity === h.entity_id ? "selected" : ""}>${this._esc(h.name)} (${this._esc(h.entity_id)} · ${this._esc(h.state)})</option>`
+                        )
+                        .join("")}
+                    </select>
+                    <span class="sub" style="margin-top:3px;">${haSchedules.length ? "QuizRooms listens in real time to this HA Schedule helper." : "No schedule.* helpers found yet. Create one under Settings → Devices & Services → Helpers → Schedule."}</span>
+                  </label>`
+                : ""
+            }
+          </div>
+
+          <div class="stage-box">
+            <strong>Daily Playtime Budget &amp; Closing Rules</strong>
+            <label class="field-lbl">
+              Daily Playtime Limit (minutes · 0 = Unlimited)
+              <input type="number" id="sched-daily-limit-inp" min="0" max="720" step="5" value="${limitMin}" />
+            </label>
+            <div class="vol-presets">
+              ${limitPresets
+                .map(
+                  ([val, lbl]) => `<button type="button" class="vol-preset-btn ${limitMin === val ? "active" : ""}" data-limit-preset="${val}">${lbl}</button>`
+                )
+                .join("")}
+            </div>
+            <label class="field-lbl">
+              Closing Behavior
+              <select id="sched-policy-sel">
+                <option value="finish_current_game" ${draft.closing_policy === "finish_current_game" ? "selected" : ""}>Finish Current Game (Recommended)</option>
+                <option value="close_immediately" ${draft.closing_policy === "close_immediately" ? "selected" : ""}>Close Immediately</option>
+              </select>
+            </label>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <label class="field-lbl">
+                Warning Lead (min)
+                <input type="number" id="sched-warn-min-inp" min="0" max="30" step="1" value="${draft.closing_warning_minutes}" />
+              </label>
+              <label class="field-lbl">
+                Max Grace Cap (min)
+                <input type="number" id="sched-grace-min-inp" min="1" max="60" step="1" value="${draft.grace_max_minutes}" />
+              </label>
+            </div>
+            <label class="field-lbl">
+              Lockdown Scope
+              <select id="sched-scope-sel">
+                <option value="all" ${draft.lockdown_scope === "all" ? "selected" : ""}>All QuizRooms (/play &amp; /tv)</option>
+                <option value="kids_only" ${draft.lockdown_scope === "kids_only" ? "selected" : ""}>Kids / Early Learner Mode Only</option>
+              </select>
+            </label>
+            <label class="field-lbl">
+              Custom Closed Message (optional · EN / العربية · max 160 chars)
+              <input type="text" id="sched-msg-inp" maxlength="160" placeholder="e.g., Time for homework &amp; reading!" value="${this._esc(draft.custom_closed_message || "")}" />
+            </label>
+          </div>
+        </div>
+
+        ${
+          draft.schedule_source === "weekly"
+            ? `<div style="margin-top:14px;">
+                <div class="row">
+                  <strong>Per-Day Open Windows (Local Home Assistant Time)</strong>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                    <button type="button" class="btn" style="padding:5px 10px;font-size:0.76rem;" data-sched-preset="school_week">Preset: School Week</button>
+                    <button type="button" class="btn" style="padding:5px 10px;font-size:0.76rem;" data-sched-preset="weekends_only">Preset: Weekends Only</button>
+                    <button type="button" class="btn" style="padding:5px 10px;font-size:0.76rem;" data-sched-preset="daily_afternoon">Preset: Daily 15:00–19:00</button>
+                    <button type="button" class="btn" style="padding:5px 10px;font-size:0.76rem;" data-sched-preset="copy_mon_weekdays">Copy Mon → Weekdays</button>
+                    <button type="button" class="btn" style="padding:5px 10px;font-size:0.76rem;" data-sched-preset="copy_mon_all">Copy Mon → All</button>
+                  </div>
+                </div>
+                <div class="week-grid">${weekRowsHtml}</div>
+              </div>`
+            : ""
+        }
+      </section>
+    `;
+
+    // Wire quick override buttons
+    const toggleBtn = mount.querySelector("#sched-master-toggle-btn");
+    if (toggleBtn) {
+      toggleBtn.addEventListener("click", () => {
+        this._scheduleOverrideAction({ action: "toggle_enabled", enabled: !draft.enabled }, toggleBtn);
+      });
+    }
+    const resetBtn = mount.querySelector("#sched-reset-playtime-btn");
+    if (resetBtn) {
+      resetBtn.addEventListener("click", () => {
+        this._scheduleOverrideAction({ action: "reset_daily_playtime" }, resetBtn);
+      });
+    }
+    const clearOvBtn = mount.querySelector("#sched-clear-ov-btn");
+    if (clearOvBtn) {
+      clearOvBtn.addEventListener("click", () => {
+        this._scheduleOverrideAction({ action: "clear_override" }, clearOvBtn);
+      });
+    }
+    mount.querySelectorAll("[data-ov-bonus]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this._scheduleOverrideAction({ action: "grant_bonus", minutes: Number(btn.dataset.ovBonus) }, btn);
+      });
+    });
+    mount.querySelectorAll("[data-ov-lock]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this._scheduleOverrideAction(
+          { action: "lock_for", minutes: Number(btn.dataset.ovLock), custom_message: draft.custom_closed_message || "" },
+          btn
+        );
+      });
+    });
+
+    // Wire Save / Discard
+    const saveBtn = mount.querySelector("#schedule-save-btn");
+    if (saveBtn) saveBtn.addEventListener("click", () => this._saveScheduleConfig(saveBtn));
+    const discardBtn = mount.querySelector("#schedule-discard-btn");
+    if (discardBtn) discardBtn.addEventListener("click", () => this._discardScheduleChanges());
+
+    // Wire Schedule settings inputs
+    const enChk = mount.querySelector("#sched-enabled-chk");
+    if (enChk) enChk.addEventListener("change", () => { draft.schedule_enabled = enChk.checked; this._markScheduleDirty(); });
+
+    const srcSel = mount.querySelector("#sched-source-sel");
+    if (srcSel) {
+      srcSel.addEventListener("change", () => {
+        draft.schedule_source = srcSel.value;
+        this._markScheduleDirty();
+        this._renderScheduleSection(true);
+      });
+    }
+    const haSel = mount.querySelector("#sched-ha-entity-sel");
+    if (haSel) haSel.addEventListener("change", () => { draft.ha_schedule_entity = haSel.value; this._markScheduleDirty(); });
+
+    const limInp = mount.querySelector("#sched-daily-limit-inp");
+    if (limInp) {
+      limInp.addEventListener("input", () => {
+        draft.daily_limit_minutes = Math.max(0, Math.min(720, parseInt(limInp.value, 10) || 0));
+        this._markScheduleDirty();
+      });
+    }
+    mount.querySelectorAll("[data-limit-preset]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        draft.daily_limit_minutes = Number(btn.dataset.limitPreset);
+        this._markScheduleDirty();
+        this._renderScheduleSection(true);
+      });
+    });
+
+    const polSel = mount.querySelector("#sched-policy-sel");
+    if (polSel) polSel.addEventListener("change", () => { draft.closing_policy = polSel.value; this._markScheduleDirty(); });
+
+    const warnInp = mount.querySelector("#sched-warn-min-inp");
+    if (warnInp) {
+      warnInp.addEventListener("input", () => {
+        draft.closing_warning_minutes = Math.max(0, Math.min(30, parseInt(warnInp.value, 10) || 0));
+        this._markScheduleDirty();
+      });
+    }
+    const graceInp = mount.querySelector("#sched-grace-min-inp");
+    if (graceInp) {
+      graceInp.addEventListener("input", () => {
+        draft.grace_max_minutes = Math.max(1, Math.min(60, parseInt(graceInp.value, 10) || 15));
+        this._markScheduleDirty();
+      });
+    }
+    const scopeSel = mount.querySelector("#sched-scope-sel");
+    if (scopeSel) scopeSel.addEventListener("change", () => { draft.lockdown_scope = scopeSel.value; this._markScheduleDirty(); });
+
+    const msgInp = mount.querySelector("#sched-msg-inp");
+    if (msgInp) {
+      msgInp.addEventListener("input", () => {
+        draft.custom_closed_message = msgInp.value.slice(0, 160);
+        this._markScheduleDirty();
+      });
+    }
+
+    // Wire weekly presets
+    mount.querySelectorAll("[data-sched-preset]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const p = btn.dataset.schedPreset;
+        if (!draft.weekly) draft.weekly = {};
+        if (p === "school_week") {
+          ["mon", "tue", "wed", "thu"].forEach((d) => { draft.weekly[d] = { enabled: true, windows: [{ start: "16:00", end: "18:00" }] }; });
+          draft.weekly.fri = { enabled: true, windows: [{ start: "15:00", end: "21:00" }] };
+          draft.weekly.sat = { enabled: true, windows: [{ start: "10:00", end: "21:00" }] };
+          draft.weekly.sun = { enabled: true, windows: [{ start: "10:00", end: "20:00" }] };
+        } else if (p === "weekends_only") {
+          ["mon", "tue", "wed", "thu"].forEach((d) => { draft.weekly[d] = { enabled: false, windows: [{ start: "16:00", end: "18:00" }] }; });
+          draft.weekly.fri = { enabled: true, windows: [{ start: "15:00", end: "21:00" }] };
+          draft.weekly.sat = { enabled: true, windows: [{ start: "10:00", end: "21:00" }] };
+          draft.weekly.sun = { enabled: true, windows: [{ start: "10:00", end: "20:00" }] };
+        } else if (p === "daily_afternoon") {
+          ["mon", "tue", "wed", "thu", "fri", "sat", "sun"].forEach((d) => {
+            draft.weekly[d] = { enabled: true, windows: [{ start: "15:00", end: "19:00" }] };
+          });
+        } else if (p === "copy_mon_weekdays" && draft.weekly.mon) {
+          ["tue", "wed", "thu", "fri"].forEach((d) => {
+            draft.weekly[d] = JSON.parse(JSON.stringify(draft.weekly.mon));
+          });
+        } else if (p === "copy_mon_all" && draft.weekly.mon) {
+          ["tue", "wed", "thu", "fri", "sat", "sun"].forEach((d) => {
+            draft.weekly[d] = JSON.parse(JSON.stringify(draft.weekly.mon));
+          });
+        }
+        this._markScheduleDirty();
+        this._renderScheduleSection(true);
+      });
+    });
+
+    // Wire per-day toggles & windows
+    mount.querySelectorAll("[data-sched-day-en]").forEach((chk) => {
+      chk.addEventListener("change", () => {
+        const dKey = chk.dataset.schedDayEn;
+        if (!draft.weekly[dKey]) draft.weekly[dKey] = { enabled: true, windows: [{ start: "16:00", end: "19:00" }] };
+        draft.weekly[dKey].enabled = chk.checked;
+        if (chk.checked && (!draft.weekly[dKey].windows || !draft.weekly[dKey].windows.length)) {
+          draft.weekly[dKey].windows = [{ start: "16:00", end: "19:00" }];
+        }
+        this._markScheduleDirty();
+        this._renderScheduleSection(true);
+      });
+    });
+    mount.querySelectorAll("[data-sched-time]").forEach((inp) => {
+      inp.addEventListener("change", () => {
+        const [dKey, idxStr, field] = inp.dataset.schedTime.split(":");
+        const idx = parseInt(idxStr, 10);
+        if (draft.weekly[dKey] && draft.weekly[dKey].windows[idx]) {
+          draft.weekly[dKey].windows[idx][field] = inp.value;
+          this._markScheduleDirty();
+        }
+      });
+    });
+    mount.querySelectorAll("[data-sched-add-win]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const dKey = btn.dataset.schedAddWin;
+        if (!draft.weekly[dKey]) return;
+        const wins = draft.weekly[dKey].windows || [];
+        if (wins.length >= 3) return;
+        wins.push({ start: "19:00", end: "20:30" });
+        draft.weekly[dKey].windows = wins;
+        this._markScheduleDirty();
+        this._renderScheduleSection(true);
+      });
+    });
+    mount.querySelectorAll("[data-sched-rm-win]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const [dKey, idxStr] = btn.dataset.schedRmWin.split(":");
+        const idx = parseInt(idxStr, 10);
+        if (draft.weekly[dKey] && Array.isArray(draft.weekly[dKey].windows) && draft.weekly[dKey].windows.length > 1) {
+          draft.weekly[dKey].windows.splice(idx, 1);
+          this._markScheduleDirty();
+          this._renderScheduleSection(true);
+        }
       });
     });
   }

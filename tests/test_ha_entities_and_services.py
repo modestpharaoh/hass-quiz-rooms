@@ -26,6 +26,8 @@ from custom_components.quizrooms.const import (
     SERVICE_GET_ACTIVE_ROOMS,
     SERVICE_GET_PACKS,
     SERVICE_OPEN_TV_DASHBOARD,
+    SERVICE_SET_ACCESS_OVERRIDE,
+    SERVICE_SET_DAY_SCHEDULE,
     SERVICE_TRIGGER_STAGE_CUE,
     TV_MODE_FOLLOW,
     TV_MODE_OVERVIEW,
@@ -163,7 +165,7 @@ def test_all_entities_grouped_under_service_device_and_clean_listener_lifecycle(
         assert await async_setup_entry(hass, entry) is True
         coord = hass.data[DOMAIN]["coordinator"]
         ents = await _collect_all_entities(hass, entry)
-        assert len(ents) == 18
+        assert len(ents) == 36
 
         for eid, ent in ents.items():
             info = ent.device_info
@@ -172,7 +174,7 @@ def test_all_entities_grouped_under_service_device_and_clean_listener_lifecycle(
             assert info["entry_type"] == DeviceEntryType.SERVICE
             await ent.async_added_to_hass()
 
-        assert len(coord._entity_listeners) == 18
+        assert len(coord._entity_listeners) == 36
 
         for ent in ents.values():
             await ent.async_will_remove_from_hass()
@@ -347,7 +349,7 @@ def test_streamlined_services_create_query_control_cue_and_unload(tmp_path: Path
         await async_setup_entry(hass, entry)
         coord = hass.data[DOMAIN]["coordinator"]
 
-        # Only the 6 streamlined services are registered (zero legacy duplicates)
+        # Only the 8 streamlined services are registered (zero legacy duplicates)
         registered_names = {svc for dom, svc in hass.services.registered if dom == DOMAIN}
         assert registered_names == {
             SERVICE_CONTROL_ROOM,
@@ -356,6 +358,8 @@ def test_streamlined_services_create_query_control_cue_and_unload(tmp_path: Path
             SERVICE_GET_ACTIVE_ROOMS,
             SERVICE_GET_PACKS,
             SERVICE_CREATE_ROOM,
+            SERVICE_SET_DAY_SCHEDULE,
+            SERVICE_SET_ACCESS_OVERRIDE,
         }
 
         # 1. get_packs filters accurately

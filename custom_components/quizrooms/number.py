@@ -10,9 +10,11 @@ from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
+from .access_schedule import AccessScheduleError
 from .const import (
     DEFAULT_MAX_ROOMS,
     DOMAIN,
+    MAX_DAILY_LIMIT_MINUTES,
     MAX_MAX_ROOMS,
     MIN_MAX_ROOMS,
 )
@@ -30,6 +32,7 @@ async def async_setup_entry(
     async_add_entities(
         [
             QuizRoomsMaxRoomsNumber(coordinator, entry),
+            QuizRoomsDailyTimeLimitNumber(coordinator, entry),
             QuizRoomsStageAutoReturnNumber(coordinator, entry),
         ]
     )
@@ -77,6 +80,47 @@ class QuizRoomsMaxRoomsNumber(NumberEntity, RestoreEntity):
     async def async_set_native_value(self, value: float) -> None:
         """Update max rooms without terminating active rooms."""
         await self._coordinator.async_set_max_rooms(int(round(value)))
+        self.async_write_ha_state()
+
+
+class QuizRoomsDailyTimeLimitNumber(NumberEntity):
+    """Configurable daily active gameplay limit in minutes (0 = Unlimited)."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "daily_time_limit"
+    _attr_icon = "mdi:timer-lock-outline"
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_native_min_value = 0.0
+    _attr_native_max_value = float(MAX_DAILY_LIMIT_MINUTES)
+    _attr_native_step = 5.0
+    _attr_native_unit_of_measurement = "min"
+    _attr_mode = NumberMode.BOX
+
+    def __init__(self, coordinator: QuizRoomsCoordinator, entry: ConfigEntry) -> None:
+        self._coordinator = coordinator
+        self._attr_unique_id = f"{entry.entry_id}_daily_time_limit"
+        self._attr_device_info = build_device_info(entry.entry_id)
+        self.entity_id = "number.quizrooms_daily_time_limit"
+        self._unsub = None
+
+    @property
+    def native_value(self) -> float:
+        return float(self._coordinator.access_schedule.config.daily_limit_minutes)
+
+    async def async_added_to_hass(self) -> None:
+        self._unsub = self._coordinator.add_entity_listener(self.async_write_ha_state)
+
+    async def async_will_remove_from_hass(self) -> None:
+        if self._unsub is not None:
+            self._unsub()
+            self._unsub = None
+
+    async def async_set_native_value(self, value: float) -> None:
+        clamped = max(0, min(MAX_DAILY_LIMIT_MINUTES, int(round(value))))
+        try:
+            await self._coordinator.async_update_access_schedule({"daily_limit_minutes": clamped})
+        except AccessScheduleError as err:
+            raise HomeAssistantError(err.message) from err
         self.async_write_ha_state()
 
 

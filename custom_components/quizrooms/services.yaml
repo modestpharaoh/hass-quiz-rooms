@@ -291,3 +291,92 @@ create_room:
       selector:
         entity:
           domain: media_player
+    bypass_schedule:
+      name: Bypass Access Schedule
+      description: Allow this Home Assistant automation to create a room even when QuizRooms is currently closed by schedule.
+      required: false
+      default: false
+      selector:
+        boolean:
+
+set_day_schedule:
+  name: Set Day Schedule
+  description: Configure open hours and enabled status for a specific weekday (or weekdays/weekend/all) in the built-in QuizRooms weekly schedule.
+  fields:
+    day:
+      name: Day or Group
+      description: Target weekday or preset group to update.
+      required: true
+      selector:
+        select:
+          options:
+            - label: Monday
+              value: mon
+            - label: Tuesday
+              value: tue
+            - label: Wednesday
+              value: wed
+            - label: Thursday
+              value: thu
+            - label: Friday
+              value: fri
+            - label: Saturday
+              value: sat
+            - label: Sunday
+              value: sun
+            - label: Weekdays (Mon–Fri)
+              value: weekdays
+            - label: Weekend (Sat–Sun)
+              value: weekend
+            - label: All Days
+              value: all
+    enabled:
+      name: Enabled
+      description: Whether QuizRooms is allowed to open on the target day(s).
+      required: false
+      selector:
+        boolean:
+    windows:
+      name: Open Time Windows
+      description: 'Up to 3 daily time windows as a list of {start, end} HH:MM objects (e.g. [{"start": "16:00", "end": "19:00"}]).'
+      required: false
+      example:
+        - start: "16:00"
+          end: "19:00"
+      selector:
+        object:
+
+set_access_override:
+  name: Set Temporary Access Override
+  description: Temporarily grant bonus open time, lock QuizRooms for a fixed duration, or clear an active override without modifying the weekly schedule.
+  fields:
+    mode:
+      name: Override Mode
+      description: Grant temporary open access, temporarily lock QuizRooms, or clear the active override.
+      required: true
+      selector:
+        select:
+          options:
+            - label: Grant Bonus Open Time
+              value: open_for
+            - label: Temporarily Lock QuizRooms
+              value: close_for
+            - label: Clear Active Override
+              value: clear
+    duration_minutes:
+      name: Duration (minutes)
+      description: Duration for open_for or close_for override (5 to 720 minutes).
+      required: false
+      default: 30
+      selector:
+        number:
+          min: 5
+          max: 720
+          step: 5
+    custom_message:
+      name: Custom Closed Message
+      description: Optional short message shown on /play and /tv during a temporary lockdown (max 160 characters).
+      required: false
+      example: "Homework time! Opens at 6:00 PM."
+      selector:
+        text:

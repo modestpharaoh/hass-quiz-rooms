@@ -20,7 +20,63 @@ async def async_setup_entry(
 ) -> None:
     """Set up QuizRooms binary sensor entities."""
     coordinator: QuizRoomsCoordinator = hass.data[DOMAIN]["coordinator"]
-    async_add_entities([QuizRoomsStageActiveBinarySensor(coordinator, entry)])
+    async_add_entities(
+        [
+            QuizRoomsOpenBinarySensor(coordinator, entry),
+            QuizRoomsStageActiveBinarySensor(coordinator, entry),
+        ]
+    )
+
+
+class QuizRoomsOpenBinarySensor(BinarySensorEntity):
+    """Effective live open/closed availability of QuizRooms (respecting switch, schedule, limit & overrides)."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "quizrooms_open"
+    _attr_icon = "mdi:door-open"
+
+    def __init__(self, coordinator: QuizRoomsCoordinator, entry: ConfigEntry) -> None:
+        self._coordinator = coordinator
+        self._attr_unique_id = f"{entry.entry_id}_open"
+        self._attr_device_info = build_device_info(entry.entry_id)
+        self.entity_id = "binary_sensor.quizrooms_open"
+        self._unsub = None
+
+    async def async_added_to_hass(self) -> None:
+        self._unsub = self._coordinator.add_entity_listener(self.async_write_ha_state)
+
+    async def async_will_remove_from_hass(self) -> None:
+        if self._unsub is not None:
+            self._unsub()
+            self._unsub = None
+
+    @property
+    def is_on(self) -> bool:
+        return bool(self._coordinator.get_availability().open)
+
+    @property
+    def icon(self) -> str:
+        return "mdi:door-open" if self.is_on else "mdi:door-closed-lock"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        snap = self._coordinator.get_availability()
+        data = snap.to_dict()
+        return {
+            "state_detail": data["state_detail"],
+            "reason": data["reason"],
+            "lockdown_scope": data["lockdown_scope"],
+            "closing_policy": data["closing_policy"],
+            "next_open_at": data["next_open_at"],
+            "next_close_at": data["next_close_at"],
+            "override_mode": data["override_mode"],
+            "override_until": data["override_until"],
+            "daily_minutes_used": data["daily_minutes_used"],
+            "daily_limit_minutes": data["daily_limit_minutes"],
+            "daily_minutes_remaining": data["daily_minutes_remaining"],
+            "today_windows": data["today_windows"],
+            "custom_closed_message": data["custom_closed_message"],
+        }
 
 
 class QuizRoomsStageActiveBinarySensor(BinarySensorEntity):

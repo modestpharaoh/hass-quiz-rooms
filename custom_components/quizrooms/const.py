@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 DOMAIN = "quizrooms"
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 
 # Config & Options keys
 CONF_ALLOW_EXTERNAL_ACCESS = "allow_external_access"
 CONF_ALLOWED_SUBNETS = "allowed_subnets"
 CONF_CUSTOM_LAN_BASE_URL = "custom_lan_base_url"
 CONF_STAGE_EFFECTS = "stage_effects"
+CONF_ACCESS_SCHEDULE = "access_schedule"
 
 DEFAULT_ALLOW_EXTERNAL_ACCESS = False
 DEFAULT_ALLOWED_SUBNETS = ""
@@ -18,7 +19,58 @@ DEFAULT_CUSTOM_LAN_BASE_URL = ""
 # Home Assistant Event Bus & Smart-Home Stage Effects (strictly LAN-only)
 EVENT_PHASE_CHANGED = "quizrooms_phase_changed"
 EVENT_FINALE = "quizrooms_finale"
+EVENT_AVAILABILITY_CHANGED = "quizrooms_availability_changed"
+EVENT_CLOSING_SOON = "quizrooms_closing_soon"
 COUNTDOWN_WARNING_SECONDS = 5
+
+# Global Access Control, Weekly Schedule & Kids Screen-Time Governance
+SCHEDULE_SOURCE_WEEKLY = "weekly"
+SCHEDULE_SOURCE_HA = "ha_schedule"
+ALLOWED_SCHEDULE_SOURCES = (SCHEDULE_SOURCE_WEEKLY, SCHEDULE_SOURCE_HA)
+
+CLOSING_POLICY_FINISH_GAME = "finish_current_game"
+CLOSING_POLICY_IMMEDIATE = "close_immediately"
+ALLOWED_CLOSING_POLICIES = (CLOSING_POLICY_FINISH_GAME, CLOSING_POLICY_IMMEDIATE)
+
+LOCKDOWN_SCOPE_ALL = "all"
+LOCKDOWN_SCOPE_KIDS_ONLY = "kids_only"
+ALLOWED_LOCKDOWN_SCOPES = (LOCKDOWN_SCOPE_ALL, LOCKDOWN_SCOPE_KIDS_ONLY)
+
+WEEKDAY_KEYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+WEEKDAY_FULL_NAMES: dict[str, str] = {
+    "mon": "monday",
+    "tue": "tuesday",
+    "wed": "wednesday",
+    "thu": "thursday",
+    "fri": "friday",
+    "sat": "saturday",
+    "sun": "sunday",
+}
+
+OVERRIDE_NONE = "none"
+OVERRIDE_OPEN_UNTIL = "open_until"
+OVERRIDE_CLOSED_UNTIL = "closed_until"
+ALLOWED_OVERRIDE_MODES = (OVERRIDE_NONE, OVERRIDE_OPEN_UNTIL, OVERRIDE_CLOSED_UNTIL)
+
+ACCESS_STATE_OPEN = "open"
+ACCESS_STATE_CLOSING_SOON = "closing_soon"
+ACCESS_STATE_GRACE_FINISHING = "grace_finishing"
+ACCESS_STATE_CLOSED = "closed"
+
+MAX_WINDOWS_PER_DAY = 3
+MAX_DAILY_LIMIT_MINUTES = 720
+MAX_CLOSING_WARNING_MINUTES = 30
+DEFAULT_CLOSING_WARNING_MINUTES = 5
+MIN_GRACE_MAX_MINUTES = 1
+MAX_GRACE_MAX_MINUTES = 60
+DEFAULT_GRACE_MAX_MINUTES = 15
+MIN_BONUS_STEP_MINUTES = 5
+MAX_BONUS_STEP_MINUTES = 120
+DEFAULT_BONUS_STEP_MINUTES = 15
+MAX_CUSTOM_CLOSED_MESSAGE_LEN = 160
+MIN_OVERRIDE_DURATION_MINUTES = 5
+MAX_OVERRIDE_DURATION_MINUTES = 720
+FINALE_GRACE_CELEBRATION_SECONDS = 15.0
 
 LIGHT_PRESET_OFF = "off"
 LIGHT_PRESET_STUDIO = "studio_showdown"
@@ -182,6 +234,8 @@ SERVICE_TRIGGER_STAGE_CUE = "trigger_stage_cue"
 SERVICE_GET_ACTIVE_ROOMS = "get_active_rooms"
 SERVICE_GET_PACKS = "get_packs"
 SERVICE_CREATE_ROOM = "create_room"
+SERVICE_SET_DAY_SCHEDULE = "set_day_schedule"
+SERVICE_SET_ACCESS_OVERRIDE = "set_access_override"
 
 ALLOWED_ROOM_CONTROL_ACTIONS = (
     "start",

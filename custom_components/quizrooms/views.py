@@ -13,9 +13,16 @@ from urllib.parse import urlsplit
 from aiohttp import WSMsgType, web
 from homeassistant.components.http import HomeAssistantView
 
+from .access_schedule import (
+    AccessDeniedError,
+    AccessScheduleError,
+    discover_ha_schedules,
+)
 from .avatars import AvatarError, MAX_AVATAR_UPLOAD_BYTES, list_preset_catalog
 from .const import (
+    ACCESS_STATE_CLOSED,
     DOMAIN,
+    LOCKDOWN_SCOPE_ALL,
     MAX_JSON_BODY_BYTES,
     MAX_MULTIPART_PARTS,
     MAX_UPLOAD_BYTES,
@@ -363,8 +370,13 @@ class QuizRoomsPublicBootstrapView(_QuizRoomsBaseView):
         if blocked := _check_network_guard(self.coordinator, request):
             return blocked
 
+        avail_snap = self.coordinator.get_availability()
+        fully_closed = (
+            avail_snap.state_detail == ACCESS_STATE_CLOSED
+            and avail_snap.lockdown_scope == LOCKDOWN_SCOPE_ALL
+        )
         followed_room = None
-        if self.coordinator.tv_state.mode == "follow" and self.coordinator.tv_state.room_code:
+        if not fully_closed and self.coordinator.tv_state.mode == "follow" and self.coordinator.tv_state.room_code:
             followed_room = self.coordinator.engine.get_room(self.coordinator.tv_state.room_code)
             if followed_room is None:
                 # Auto-reset stale follow target back to overview
@@ -373,10 +385,11 @@ class QuizRoomsPublicBootstrapView(_QuizRoomsBaseView):
 
         return web.json_response(
             {
-                "lobby": self.coordinator.engine.serialize_public_lobby(),
+                "lobby": self.coordinator.serialize_public_lobby_filtered(),
                 "packs": [p.to_summary() for p in self.coordinator.pack_registry.list_packs()],
                 "avatars": list_preset_catalog(self.coordinator.engine.get_taken_preset_avatars()),
                 "tv": self.coordinator.serialize_tv_state(),
+                "availability": avail_snap.to_dict(),
                 "room": (
                     self.coordinator.engine.serialize_room_state(followed_room, for_session_token=None)
                     if followed_room is not None
@@ -397,6 +410,11 @@ class QuizRoomsPublicAvatarUploadView(_QuizRoomsBaseView):
     async def post(self, request: web.Request) -> web.StreamResponse:
         if blocked := _check_network_guard(self.coordinator, request):
             return blocked
+
+        try:
+            self.coordinator.enforce_public_action("upload_avatar")
+        except AccessDeniedError as err:
+            return web.json_response(err.to_dict(), status=err.status_code)
 
         file_bytes = b""
         content_type = request.content_type or ""
@@ -508,6 +526,11 @@ class QuizRoomsPublicTVModeView(_QuizRoomsBaseView):
         if blocked := _check_network_guard(self.coordinator, request):
             return blocked
 
+        try:
+            self.coordinator.enforce_public_action("tv_set_mode")
+        except AccessDeniedError as err:
+            return web.json_response(err.to_dict(), status=err.status_code)
+
         body, too_large = await _read_bounded_json(request)
         if too_large is not None:
             return too_large
@@ -531,12 +554,13 @@ class QuizRoomsPublicTVModeView(_QuizRoomsBaseView):
             {
                 "ok": True,
                 "tv": tv,
+                "availability": self.coordinator.serialize_availability(),
                 "room": (
                     self.coordinator.engine.serialize_room_state(followed_room, for_session_token=None)
                     if followed_room is not None
                     else None
                 ),
-                "lobby": self.coordinator.engine.serialize_public_lobby(),
+                "lobby": self.coordinator.serialize_public_lobby_filtered(),
             }
         )
 
@@ -580,8 +604,13 @@ class QuizRoomsWebSocketView(_QuizRoomsBaseView):
         self.coordinator.register_ws(client)
 
         try:
+            avail_snap = self.coordinator.get_availability()
+            fully_closed = (
+                avail_snap.state_detail == ACCESS_STATE_CLOSED
+                and avail_snap.lockdown_scope == LOCKDOWN_SCOPE_ALL
+            )
             followed_room = None
-            if role == "tv" and self.coordinator.tv_state.mode == "follow" and self.coordinator.tv_state.room_code:
+            if not fully_closed and role == "tv" and self.coordinator.tv_state.mode == "follow" and self.coordinator.tv_state.room_code:
                 followed_room = self.coordinator.engine.get_room(self.coordinator.tv_state.room_code)
                 if followed_room is None:
                     self.coordinator.tv_state.mode = "overview"
@@ -593,10 +622,11 @@ class QuizRoomsWebSocketView(_QuizRoomsBaseView):
                     "type": "hello",
                     "role": role,
                     "lan_base_url": self.coordinator.resolve_lan_base_url(request),
-                    "lobby": self.coordinator.engine.serialize_public_lobby(),
+                    "lobby": self.coordinator.serialize_public_lobby_filtered(),
                     "packs": [p.to_summary() for p in self.coordinator.pack_registry.list_packs()],
                     "avatars": list_preset_catalog(self.coordinator.engine.get_taken_preset_avatars()),
                     "tv": self.coordinator.serialize_tv_state(),
+                    "availability": avail_snap.to_dict(),
                     "room": (
                         self.coordinator.engine.serialize_room_state(followed_room, for_session_token=None)
                         if followed_room is not None
@@ -657,13 +687,25 @@ class QuizRoomsWebSocketView(_QuizRoomsBaseView):
                 await client.ws.send_json(
                     {
                         "type": "lobby_update",
-                        "lobby": engine.serialize_public_lobby(),
+                        "lobby": self.coordinator.serialize_public_lobby_filtered(),
                         "avatars": list_preset_catalog(engine.get_taken_preset_avatars()),
+                        "availability": self.coordinator.serialize_availability(),
                     }
                 )
                 return
 
             if msg_type == "create_room":
+                raw_pids = data.get("pack_ids")
+                pid_list = (
+                    list(raw_pids)
+                    if isinstance(raw_pids, list)
+                    else ([str(raw_pids)] if raw_pids else [])
+                )
+                self.coordinator.enforce_public_action(
+                    "create_room",
+                    kids_mode=bool(data.get("kids_mode")),
+                    pack_ids=pid_list,
+                )
                 room, session_token, host_token = engine.create_room(
                     host_session_token=data.get("session_token"),
                     host_nickname=str(data.get("nickname") or ""),
@@ -701,8 +743,17 @@ class QuizRoomsWebSocketView(_QuizRoomsBaseView):
                 return
 
             if msg_type == "join_room":
+                target_code = str(data.get("code") or "").strip().upper()
+                target_room = engine.get_room(target_code)
+                req_tok = str(data.get("session_token") or "").strip()
+                is_reconnect = bool(target_room is not None and req_tok and req_tok in target_room.players)
+                self.coordinator.enforce_public_action(
+                    "join_room",
+                    room_code=target_code,
+                    is_reconnect=is_reconnect,
+                )
                 room, player, session_token = engine.join_room(
-                    str(data.get("code") or ""),
+                    target_code,
                     session_token=data.get("session_token"),
                     nickname=data.get("nickname"),
                     avatar=data.get("avatar"),
@@ -732,6 +783,7 @@ class QuizRoomsWebSocketView(_QuizRoomsBaseView):
                     raise EngineError("not_in_room", "Join the room before updating your avatar.")
                 if req_code != bound_code:
                     raise EngineError("room_mismatch", "Socket is bound to a different room.", status_code=403)
+                self.coordinator.enforce_public_action("update_avatar", room_code=bound_code)
                 room, _player = engine.update_player_avatar(
                     bound_code,
                     session_token=session_token,
@@ -755,14 +807,23 @@ class QuizRoomsWebSocketView(_QuizRoomsBaseView):
                 await client.ws.send_json(
                     {
                         "type": "lobby_update",
-                        "lobby": engine.serialize_public_lobby(),
+                        "lobby": self.coordinator.serialize_public_lobby_filtered(),
                         "avatars": list_preset_catalog(engine.get_taken_preset_avatars()),
+                        "availability": self.coordinator.serialize_availability(),
                     }
                 )
                 return
 
             if msg_type == "update_settings":
                 code = str(data.get("code") or client.room_code or "")
+                raw_pids = data.get("pack_ids")
+                pid_list = list(raw_pids) if isinstance(raw_pids, list) else None
+                self.coordinator.enforce_public_action(
+                    "update_settings",
+                    kids_mode=bool(data.get("kids_mode")),
+                    pack_ids=pid_list,
+                    room_code=code,
+                )
                 room = engine.update_room_settings(
                     code,
                     host_token=data.get("host_token"),
@@ -789,6 +850,7 @@ class QuizRoomsWebSocketView(_QuizRoomsBaseView):
 
             if msg_type == "start_game":
                 code = str(data.get("code") or client.room_code or "")
+                self.coordinator.enforce_public_action("start_game", room_code=code)
                 await self.coordinator.async_start_game(code, host_token=data.get("host_token"))
                 return
 
@@ -800,6 +862,7 @@ class QuizRoomsWebSocketView(_QuizRoomsBaseView):
                     raise EngineError("not_in_room", "Join the room before placing a bonus wager.")
                 if req_code != bound_code:
                     raise EngineError("room_mismatch", "Socket is bound to a different room.", status_code=403)
+                self.coordinator.enforce_public_action("submit_bonus_wager", room_code=bound_code)
                 room, _chosen = engine.submit_bonus_wager(
                     bound_code,
                     session_token=session_token,
@@ -816,6 +879,7 @@ class QuizRoomsWebSocketView(_QuizRoomsBaseView):
                     raise EngineError("not_in_room", "Join the room before submitting an answer.")
                 if req_code != bound_code:
                     raise EngineError("room_mismatch", "Socket is bound to a different room.", status_code=403)
+                self.coordinator.enforce_public_action("submit_answer", room_code=bound_code)
                 room, sub, all_locked = engine.submit_answer(
                     bound_code,
                     session_token=session_token,
@@ -857,11 +921,13 @@ class QuizRoomsWebSocketView(_QuizRoomsBaseView):
 
             if msg_type == "next_step":
                 code = str(data.get("code") or client.room_code or "")
+                self.coordinator.enforce_public_action("next_step", room_code=code)
                 await self.coordinator.async_next_step(code, host_token=data.get("host_token"))
                 return
 
             if msg_type == "override_answer":
                 code = str(data.get("code") or client.room_code or "")
+                self.coordinator.enforce_public_action("override_answer", room_code=code)
                 room, _summary = engine.override_free_text_answer(
                     code,
                     target_session_token=str(data.get("target_session_token") or ""),
@@ -874,6 +940,7 @@ class QuizRoomsWebSocketView(_QuizRoomsBaseView):
 
             if msg_type == "pause_room":
                 code = str(data.get("code") or client.room_code or "")
+                self.coordinator.enforce_public_action("pause_room", room_code=code)
                 await self.coordinator.async_pause_room(
                     code,
                     paused=data.get("paused"),
@@ -883,6 +950,7 @@ class QuizRoomsWebSocketView(_QuizRoomsBaseView):
 
             if msg_type == "play_again":
                 code = str(data.get("code") or client.room_code or "")
+                self.coordinator.enforce_public_action("play_again", room_code=code)
                 await self.coordinator.async_play_again(code, host_token=data.get("host_token"))
                 return
 
@@ -897,6 +965,7 @@ class QuizRoomsWebSocketView(_QuizRoomsBaseView):
 
             if msg_type == "tv_set_mode":
                 # TV dashboard on-screen click / remote switcher (non-admin)
+                self.coordinator.enforce_public_action("tv_set_mode")
                 await self.coordinator.async_set_tv_mode(
                     mode=str(data.get("mode") or "overview"),
                     room_code=data.get("room_code"),
@@ -908,6 +977,11 @@ class QuizRoomsWebSocketView(_QuizRoomsBaseView):
             await client.ws.send_json(
                 {"type": "error", "code": "unknown_message", "message": f"Unknown action '{msg_type}'."}
             )
+        except AccessDeniedError as err:
+            payload = err.to_dict()
+            payload["type"] = "error"
+            payload["code"] = err.code
+            await client.ws.send_json(payload)
         except EngineError as err:
             payload = err.to_dict()
             payload["type"] = "error"
@@ -1025,6 +1099,12 @@ class QuizRoomsAdminStateView(_QuizRoomsBaseView):
                     "lights": discover_stage_lights(self.coordinator.hass),
                     "speakers": audio_targets["speakers"],
                     "tts_engines": audio_targets["tts_engines"],
+                },
+                "access_schedule": {
+                    "config": self.coordinator.access_schedule.config.to_dict(),
+                    "runtime": self.coordinator.access_schedule.runtime.to_dict(),
+                    "availability": self.coordinator.serialize_availability(),
+                    "ha_schedules": discover_ha_schedules(self.coordinator.hass),
                 },
             }
         )
@@ -1431,6 +1511,130 @@ class QuizRoomsAdminStageView(_QuizRoomsBaseView):
             )
 
 
+class QuizRoomsAdminScheduleView(_QuizRoomsBaseView):
+    """Configure global access toggle, weekly schedule, daily playtime limit, and closing policy."""
+
+    url = f"{URL_API_ADMIN}/schedule"
+    name = "quizrooms:admin_schedule"
+    requires_auth = True
+
+    async def post(self, request: web.Request) -> web.StreamResponse:
+        if denied := _require_ha_admin(request):
+            return denied
+
+        body, too_large = await _read_bounded_json(request)
+        if too_large is not None:
+            return too_large
+
+        raw_cfg = body.get("config") if isinstance(body.get("config"), dict) else body
+        try:
+            res = await self.coordinator.async_update_access_schedule(raw_cfg)
+        except AccessScheduleError as err:
+            return web.json_response(err.to_dict(), status=err.status_code)
+
+        return web.json_response(
+            {
+                "ok": True,
+                "config": res["config"],
+                "availability": res["availability"],
+                "runtime": self.coordinator.access_schedule.runtime.to_dict(),
+                "message": "Access & schedule settings saved.",
+            }
+        )
+
+
+class QuizRoomsAdminScheduleOverrideView(_QuizRoomsBaseView):
+    """One-tap parent override actions: toggle enabled, grant bonus pass, timed lock, or reset timer."""
+
+    url = f"{URL_API_ADMIN}/schedule/override"
+    name = "quizrooms:admin_schedule_override"
+    requires_auth = True
+
+    async def post(self, request: web.Request) -> web.StreamResponse:
+        if denied := _require_ha_admin(request):
+            return denied
+
+        body, too_large = await _read_bounded_json(request)
+        if too_large is not None:
+            return too_large
+
+        action = str(body.get("action") or "").strip().lower()
+        try:
+            if action == "toggle_enabled":
+                val = body.get("enabled")
+                if not isinstance(val, bool):
+                    raise AccessScheduleError("invalid_config", "'enabled' must be a boolean.")
+                res = await self.coordinator.async_update_access_schedule({"enabled": val})
+                msg = "QuizRooms enabled." if val else "QuizRooms closed by administrator."
+                return web.json_response(
+                    {
+                        "ok": True,
+                        "config": res["config"],
+                        "availability": res["availability"],
+                        "runtime": self.coordinator.access_schedule.runtime.to_dict(),
+                        "message": msg,
+                    }
+                )
+
+            if action == "grant_bonus":
+                mins = body.get("minutes")
+                res = await self.coordinator.async_grant_bonus_time(minutes=mins)
+                return web.json_response(
+                    {
+                        "ok": True,
+                        "runtime": res["runtime"],
+                        "availability": res["availability"],
+                        "message": f"Granted bonus time ({mins or self.coordinator.access_schedule.config.bonus_step_minutes} min).",
+                    }
+                )
+
+            if action == "lock_for":
+                mins = body.get("minutes")
+                msg_text = body.get("custom_message")
+                res = await self.coordinator.async_set_access_override(
+                    mode="close_for",
+                    duration_minutes=mins,
+                    custom_message=msg_text,
+                )
+                return web.json_response(
+                    {
+                        "ok": True,
+                        "runtime": res["runtime"],
+                        "availability": res["availability"],
+                        "message": "QuizRooms temporarily locked.",
+                    }
+                )
+
+            if action == "clear_override":
+                res = await self.coordinator.async_set_access_override(mode="clear")
+                return web.json_response(
+                    {
+                        "ok": True,
+                        "runtime": res["runtime"],
+                        "availability": res["availability"],
+                        "message": "Temporary override cleared.",
+                    }
+                )
+
+            if action == "reset_daily_playtime":
+                res = await self.coordinator.async_reset_daily_playtime()
+                return web.json_response(
+                    {
+                        "ok": True,
+                        "runtime": res["runtime"],
+                        "availability": res["availability"],
+                        "message": "Today's playtime counter reset to 0 minutes.",
+                    }
+                )
+
+            raise AccessScheduleError(
+                "invalid_action",
+                f"Unsupported override action '{action}'.",
+            )
+        except AccessScheduleError as err:
+            return web.json_response(err.to_dict(), status=err.status_code)
+
+
 class QuizRoomsCatchAllView(_QuizRoomsBaseView):
     """Catch-all for any unknown /quizrooms/<tail> path: stealth-redirect to HA root ('/').
 
@@ -1481,6 +1685,8 @@ def register_views(hass: Any, coordinator: QuizRoomsCoordinator) -> None:
         QuizRoomsAdminTVView(coordinator),
         QuizRoomsAdminTVOpenView(coordinator),
         QuizRoomsAdminStageView(coordinator),
+        QuizRoomsAdminScheduleView(coordinator),
+        QuizRoomsAdminScheduleOverrideView(coordinator),
         QuizRoomsCatchAllView(coordinator),
     ]
     for view in views:

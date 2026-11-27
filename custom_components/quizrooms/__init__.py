@@ -13,6 +13,7 @@ from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
 import homeassistant.core as ha_core
 
+from .access_schedule import AccessDeniedError, AccessScheduleError
 from .const import (
     ALLOWED_ROOM_CONTROL_ACTIONS,
     ALLOWED_ROOM_DIFFICULTIES,
@@ -28,6 +29,8 @@ from .const import (
     SERVICE_GET_ACTIVE_ROOMS,
     SERVICE_GET_PACKS,
     SERVICE_OPEN_TV_DASHBOARD,
+    SERVICE_SET_ACCESS_OVERRIDE,
+    SERVICE_SET_DAY_SCHEDULE,
     SERVICE_TRIGGER_STAGE_CUE,
     TV_MODE_FOLLOW,
     URL_ADMIN_PANEL_JS,
@@ -35,6 +38,7 @@ from .const import (
     URL_SIDEBAR_ICON_JS,
     URL_TV,
     VERSION,
+    WEEKDAY_KEYS,
 )
 from .coordinator import QuizRoomsCoordinator
 from .engine import EngineError
@@ -95,6 +99,21 @@ SCHEMA_CREATE_ROOM = vol.Schema(
         vol.Optional("arm_stage", default=False): bool,
         vol.Optional("follow_on_tv", default=False): bool,
         vol.Optional("tv_entity_id"): str,
+        vol.Optional("bypass_schedule", default=False): bool,
+    }
+)
+SCHEMA_SET_DAY_SCHEDULE = vol.Schema(
+    {
+        vol.Required("day"): vol.In((*WEEKDAY_KEYS, "weekdays", "weekend", "all")),
+        vol.Optional("enabled"): bool,
+        vol.Optional("windows"): list,
+    }
+)
+SCHEMA_SET_ACCESS_OVERRIDE = vol.Schema(
+    {
+        vol.Required("mode"): vol.In(("open_for", "close_for", "clear")),
+        vol.Optional("duration_minutes"): int,
+        vol.Optional("custom_message"): str,
     }
 )
 
@@ -292,6 +311,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         pack_ids = [raw_packs] if isinstance(raw_packs, str) else list(raw_packs)
         host_sess = f"ha_svc_{secrets.token_hex(8)}"
         try:
+            if not bool(call.data.get("bypass_schedule", False)):
+                coordinator.enforce_public_action(
+                    "create_room",
+                    kids_mode=bool(call.data.get("kids_mode", False)),
+                    pack_ids=pack_ids,
+                )
             room, _sess, _host_tok = coordinator.engine.create_room(
                 host_session_token=host_sess,
                 host_nickname=str(call.data.get("host_nickname") or "Home Assistant"),
@@ -334,7 +359,29 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 "tv_url": tv_url,
                 "stage_armed": stage_armed,
             }
-        except (EngineError, StageEffectError, TVLaunchError) as err:
+        except (AccessDeniedError, EngineError, StageEffectError, TVLaunchError) as err:
+            raise HomeAssistantError(err.message) from err
+
+    async def handle_set_day_schedule(call: ServiceCall) -> None:
+        try:
+            await coordinator.async_set_day_schedule(
+                str(call.data["day"]),
+                enabled=call.data.get("enabled"),
+                windows=call.data.get("windows"),
+            )
+        except AccessScheduleError as err:
+            raise HomeAssistantError(err.message) from err
+
+    async def handle_set_access_override(call: ServiceCall) -> None:
+        mode = str(call.data["mode"]).strip().lower()
+        try:
+            await coordinator.async_set_access_override(
+                mode=mode,
+                duration_minutes=call.data.get("duration_minutes"),
+                custom_message=call.data.get("custom_message"),
+                add_bonus_budget=(mode == "open_for"),
+            )
+        except AccessScheduleError as err:
             raise HomeAssistantError(err.message) from err
 
     sr_only = getattr(_SUPPORTS_RESPONSE, "ONLY", None)
@@ -346,6 +393,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     _register_service(SERVICE_GET_ACTIVE_ROOMS, handle_get_active_rooms, SCHEMA_GET_ACTIVE_ROOMS, sr_only)
     _register_service(SERVICE_GET_PACKS, handle_get_packs, SCHEMA_GET_PACKS, sr_only)
     _register_service(SERVICE_CREATE_ROOM, handle_create_room, SCHEMA_CREATE_ROOM, sr_optional)
+    _register_service(SERVICE_SET_DAY_SCHEDULE, handle_set_day_schedule, SCHEMA_SET_DAY_SCHEDULE)
+    _register_service(SERVICE_SET_ACCESS_OVERRIDE, handle_set_access_override, SCHEMA_SET_ACCESS_OVERRIDE)
 
     # Dynamic OptionsFlow update listener (no restart required)
     async def _async_options_updated(hass_inst: HomeAssistant, updated_entry: ConfigEntry) -> None:
@@ -377,6 +426,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         SERVICE_GET_ACTIVE_ROOMS,
         SERVICE_GET_PACKS,
         SERVICE_CREATE_ROOM,
+        SERVICE_SET_DAY_SCHEDULE,
+        SERVICE_SET_ACCESS_OVERRIDE,
     ):
         if hass.services.has_service(DOMAIN, service):
             hass.services.async_remove(DOMAIN, service)

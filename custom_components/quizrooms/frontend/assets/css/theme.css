@@ -411,3 +411,168 @@ body {
   pointer-events: none;
   z-index: 9999;
 }
+
+/* Global Access Schedule — Availability Banner & Bilingual Closed Screens (/play & /tv) */
+.avail-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 16px;
+  border-radius: var(--radius-md);
+  font-size: 0.9rem;
+  font-weight: 800;
+  text-align: center;
+  border: 1px solid var(--border-strong);
+  margin-block-end: 10px;
+}
+
+.avail-banner.warn {
+  background: rgba(251, 191, 36, 0.16);
+  border-color: var(--accent-amber);
+  color: var(--text-primary);
+}
+
+.avail-banner.closing {
+  background: rgba(251, 113, 133, 0.16);
+  border-color: var(--accent-coral);
+  color: var(--text-primary);
+}
+
+.avail-banner.info {
+  background: rgba(45, 212, 191, 0.14);
+  border-color: var(--accent-primary);
+  color: var(--text-primary);
+}
+
+.closed-screen {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 16px;
+  padding: 32px 22px;
+  max-width: 680px;
+  margin-inline: auto;
+}
+
+.closed-screen-tv {
+  height: 100%;
+  max-width: 960px;
+  padding: 28px 36px;
+  gap: 18px;
+}
+
+.closed-emblem {
+  width: 96px;
+  height: 96px;
+  border-radius: 26px;
+  background: var(--bg-surface-2);
+  border: 2px solid var(--border-strong);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.closed-title-en {
+  margin: 0;
+  font-size: 1.75rem;
+  font-size: clamp(1.45rem, 3.2vw, 2.3rem);
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  line-height: 1.18;
+}
+
+.closed-title-ar {
+  margin: 0;
+  font-size: 1.35rem;
+  font-size: clamp(1.15rem, 2.4vw, 1.7rem);
+  font-weight: 800;
+  color: var(--text-secondary);
+  line-height: 1.35;
+}
+
+.closed-reason-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 16px;
+  border-radius: var(--radius-pill);
+  background: rgba(251, 113, 133, 0.14);
+  border: 1px solid var(--accent-coral);
+  color: var(--text-primary);
+  font-size: 0.92rem;
+  font-weight: 800;
+}
+
+.closed-custom-msg {
+  padding: 12px 18px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-subtle);
+  border-inline-start: 4px solid var(--accent-amber);
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  max-width: 560px;
+  width: 100%;
+}
+
+.closed-reopen-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 16px 24px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-strong);
+  min-width: 240px;
+}
+
+.closed-reopen-label {
+  font-size: 0.8rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+
+.closed-reopen-when {
+  font-size: 1.18rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.closed-reopen-countdown {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 1.65rem;
+  font-size: clamp(1.35rem, 3vw, 2.2rem);
+  font-weight: 900;
+  color: var(--accent-primary);
+  letter-spacing: 0.04em;
+}
+
+.closed-hours-strip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.closed-hours-chip {
+  padding: 4px 11px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-subtle);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.84rem;
+}

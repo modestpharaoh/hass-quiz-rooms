@@ -7,6 +7,9 @@
     lanBaseUrl: window.location.origin,
     tv: { mode: "overview", room_code: null, theme: null },
     lobby: { rooms: [], active_rooms: 0, max_rooms: 5 },
+    availability: null,
+    availTimer: null,
+    lastClosedSig: "",
     packs: [],
     room: null,
     overscan: false,
@@ -317,6 +320,164 @@
     };
   }
 
+  function isTVClosed() {
+    const a = state.availability;
+    return Boolean(a && a.state_detail === "closed" && a.lockdown_scope !== "kids_only");
+  }
+
+  function formatCountdownHMS(ms) {
+    const totalSec = Math.max(0, Math.ceil(ms / 1000));
+    const hrs = Math.floor(totalSec / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    const pad = (n) => String(n).padStart(2, "0");
+    return hrs > 0 ? `${pad(hrs)}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
+  }
+
+  function formatReopenTime(ms) {
+    if (!ms) return "";
+    try {
+      return new Date(ms).toLocaleString(undefined, {
+        weekday: "short",
+        hour: "numeric",
+        minute: "2-digit",
+      });
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function closedReasonText(avail) {
+    if (!avail) return "QuizRooms is closed right now";
+    if (avail.reason === "manual_disabled") return "Paused by Parent / Admin · متوقف مؤقتاً";
+    if (avail.reason === "daily_limit_reached") {
+      return `Daily Playtime Limit Reached (${avail.daily_minutes_used}/${avail.daily_limit_minutes} min) · انتهى وقت اللعب اليومي`;
+    }
+    if (avail.reason === "override_closed") return "Temporarily Paused · إيقاف مؤقت";
+    return "Outside Play Hours · خارج أوقات اللعب";
+  }
+
+  function stopAvailTimer() {
+    if (state.availTimer) {
+      clearInterval(state.availTimer);
+      state.availTimer = null;
+    }
+  }
+
+  function updateAvailabilityBanner() {
+    const banner = document.getElementById("availability-banner");
+    if (!banner) return;
+    const a = state.availability;
+    if (!a) {
+      banner.classList.add("hidden");
+      banner.innerHTML = "";
+      return;
+    }
+    if (a.state_detail === "closing_soon" && a.next_close_at_ms) {
+      const remMs = Math.max(0, a.next_close_at_ms - (Date.now() + state.serverOffsetMs));
+      banner.className = "avail-banner warn";
+      banner.innerHTML = `<span>⏳ Closing in <strong class="mono" id="tv-avail-banner-cd">${formatCountdownHMS(remMs)}</strong> — wrap up your current game!</span>`;
+      return;
+    }
+    if (a.state_detail === "grace_finishing") {
+      banner.className = "avail-banner closing";
+      banner.innerHTML = `<span>🌙 Playtime ended — finishing current game (no new games can start)</span>`;
+      return;
+    }
+    if (a.state_detail === "closed" && a.lockdown_scope === "kids_only") {
+      const when = a.next_open_at_ms ? ` · Opens ${esc(formatReopenTime(a.next_open_at_ms))}` : "";
+      banner.className = "avail-banner info";
+      banner.innerHTML = `<span>🧸 Kids / Early Learner Mode is currently closed${when}</span>`;
+      return;
+    }
+    banner.classList.add("hidden");
+    banner.innerHTML = "";
+  }
+
+  function startAvailTimerIfNeeded() {
+    stopAvailTimer();
+    const a = state.availability;
+    if (!a) return;
+    const needsTick =
+      (a.state_detail === "closing_soon" && a.next_close_at_ms) ||
+      (isTVClosed() && a.next_open_at_ms);
+    if (!needsTick) return;
+    state.availTimer = setInterval(() => {
+      const cur = state.availability;
+      if (!cur) {
+        stopAvailTimer();
+        return;
+      }
+      const nowServer = Date.now() + state.serverOffsetMs;
+      const bEl = document.getElementById("tv-avail-banner-cd");
+      if (bEl && cur.next_close_at_ms) {
+        bEl.textContent = formatCountdownHMS(cur.next_close_at_ms - nowServer);
+      }
+      const cEl = document.getElementById("tv-closed-reopen-cd");
+      if (cEl && cur.next_open_at_ms) {
+        cEl.textContent = formatCountdownHMS(cur.next_open_at_ms - nowServer);
+      }
+    }, 1000);
+  }
+
+  function applyAvailability(avail) {
+    if (!avail || typeof avail !== "object") return;
+    if (avail.server_time_ms) {
+      state.serverOffsetMs = avail.server_time_ms - Date.now();
+    }
+    state.availability = avail;
+    if (isTVClosed()) {
+      state.room = null;
+      state.followDom = null;
+      stopTimerLoop();
+      stopAttractTimer();
+      stopAutoReturnTimer();
+      clearDeltaTimers();
+    }
+    updateAvailabilityBanner();
+    startAvailTimerIfNeeded();
+  }
+
+  function renderTVClosedMode(main) {
+    const a = state.availability || {};
+    const sig = `${a.reason || ""}|${a.next_open_at_ms || ""}|${a.custom_closed_message || ""}|${a.daily_minutes_used || 0}/${a.daily_limit_minutes || 0}|${JSON.stringify(a.today_windows || [])}`;
+    if (state.lastClosedSig === sig && main.querySelector("#tv-closed-screen")) {
+      return;
+    }
+    state.lastClosedSig = sig;
+    const remMs = a.next_open_at_ms ? Math.max(0, a.next_open_at_ms - (Date.now() + state.serverOffsetMs)) : 0;
+    const reopenWhen = formatReopenTime(a.next_open_at_ms);
+    const todayWins = Array.isArray(a.today_windows) ? a.today_windows : [];
+
+    main.innerHTML = `
+      <section id="tv-closed-screen" class="studio-card closed-screen closed-screen-tv${state.isLiteTV ? "" : " animate-in"}" aria-live="polite">
+        <div class="closed-emblem" aria-hidden="true">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="60" height="60">
+            <path d="M44 38.5A18 18 0 0 1 25.5 20a18.2 18.2 0 0 1 1.6-7.5A19 19 0 1 0 51.5 36.9 18.2 18.2 0 0 1 44 38.5Z" fill="#FBBF24" stroke="#F59E0B" stroke-width="2.5" stroke-linejoin="round"/>
+            <circle cx="45" cy="17" r="2.6" fill="#2DD4BF"/>
+            <circle cx="52" cy="24" r="1.8" fill="#FDE68A"/>
+          </svg>
+        </div>
+        <h2 class="closed-title-en">QuizRooms is Closed for Now</h2>
+        <p class="closed-title-ar" dir="rtl">كويز رومز مغلق حالياً</p>
+        <div class="closed-reason-pill">${esc(closedReasonText(a))}</div>
+        ${a.custom_closed_message ? `<div class="closed-custom-msg" dir="auto">${esc(a.custom_closed_message)}</div>` : ""}
+        ${a.next_open_at_ms ? `
+          <div class="closed-reopen-card">
+            <span class="closed-reopen-label">Reopens Next · يفتح مجدداً</span>
+            <span class="closed-reopen-when">${esc(reopenWhen)}</span>
+            <span id="tv-closed-reopen-cd" class="closed-reopen-countdown">${formatCountdownHMS(remMs)}</span>
+          </div>` : ""}
+        ${todayWins.length ? `
+          <div class="closed-hours-strip">
+            <span>Today's Hours:</span>
+            ${todayWins.map((w) => `<span class="closed-hours-chip">${esc(w.start)} – ${esc(w.end)}</span>`).join("")}
+          </div>` : ""}
+      </section>
+    `;
+    startAvailTimerIfNeeded();
+  }
+
   function handleMessage(msg) {
     if (msg.lan_base_url) {
       state.lanBaseUrl = msg.lan_base_url;
@@ -327,18 +488,28 @@
         if (msg.lobby) state.lobby = msg.lobby;
         if (Array.isArray(msg.packs)) state.packs = msg.packs;
         if (msg.tv) applyTVConfig(msg.tv);
-        state.room = msg.room || null;
+        if (msg.availability) applyAvailability(msg.availability);
+        state.room = isTVClosed() ? null : (msg.room || null);
         if (state.room) syncRoomEvents(state.room);
         else stopTimerLoop();
+        render();
+        break;
+
+      case "availability_update":
+        if (msg.lobby) state.lobby = msg.lobby;
+        if (Array.isArray(msg.packs)) state.packs = msg.packs;
+        if (msg.tv) applyTVConfig(msg.tv);
+        if (msg.availability) applyAvailability(msg.availability);
         render();
         break;
 
       case "lobby_update":
         if (msg.lobby) state.lobby = msg.lobby;
         if (Array.isArray(msg.packs)) state.packs = msg.packs;
+        if (msg.availability) applyAvailability(msg.availability);
         prunePrevRanks();
         // Always refresh whenever Overview is being shown (even if tv.mode had no room)
-        if (state.tv.mode !== "follow" || !state.room) {
+        if (isTVClosed() || state.tv.mode !== "follow" || !state.room) {
           render();
         }
         break;
@@ -346,7 +517,8 @@
       case "tv_mode_changed":
         if (msg.lobby) state.lobby = msg.lobby;
         if (msg.tv) applyTVConfig(msg.tv);
-        state.room = msg.room || null;
+        if (msg.availability) applyAvailability(msg.availability);
+        state.room = isTVClosed() ? null : (msg.room || null);
         if (state.room) {
           syncRoomEvents(state.room);
         } else {
@@ -592,9 +764,19 @@
         if (overviewBtn) {
           overviewBtn.classList.toggle(
             "hidden",
-            !(state.tv.mode === "follow" && state.room) || isTVOverviewLocked()
+            isTVClosed() || !(state.tv.mode === "follow" && state.room) || isTVOverviewLocked()
           );
         }
+
+        if (isTVClosed()) {
+          state.followDom = null;
+          stopTimerLoop();
+          stopAttractTimer();
+          stopAutoReturnTimer();
+          renderTVClosedMode(main);
+          return;
+        }
+        state.lastClosedSig = "";
 
         // Preserve TV D-Pad focus on the currently focused Overview room card across refreshes
         const activeEl = document.activeElement;
@@ -1173,8 +1355,9 @@
           if (data.lobby) state.lobby = data.lobby;
           if (Array.isArray(data.packs)) state.packs = data.packs;
           if (data.tv) applyTVConfig(data.tv);
+          if (data.availability) applyAvailability(data.availability);
           if (data.room !== undefined) {
-            state.room = data.room;
+            state.room = isTVClosed() ? null : data.room;
             if (state.room) syncRoomEvents(state.room);
           }
           render();

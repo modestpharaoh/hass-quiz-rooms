@@ -11,8 +11,12 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .access_schedule import AccessScheduleError
 from .const import (
+    ALLOWED_CLOSING_POLICIES,
     ALLOWED_LIGHT_PRESETS,
+    ALLOWED_LOCKDOWN_SCOPES,
+    ALLOWED_SCHEDULE_SOURCES,
     ALLOWED_SPEAKER_PRESETS,
     ALLOWED_THEMES,
     DOMAIN,
@@ -40,6 +44,36 @@ async def async_setup_entry(
             QuizRoomsStageRoomSelect(coordinator, entry),
             QuizRoomsTVFollowedRoomSelect(coordinator, entry),
             QuizRoomsTVThemeSelect(coordinator, entry),
+            QuizRoomsAccessConfigSelect(
+                coordinator,
+                entry,
+                config_key="schedule_source",
+                allowed_options=list(ALLOWED_SCHEDULE_SOURCES),
+                translation_key="schedule_source",
+                unique_suffix="schedule_source",
+                entity_id="select.quizrooms_schedule_source",
+                icon="mdi:calendar-sync-outline",
+            ),
+            QuizRoomsAccessConfigSelect(
+                coordinator,
+                entry,
+                config_key="closing_policy",
+                allowed_options=list(ALLOWED_CLOSING_POLICIES),
+                translation_key="closing_policy",
+                unique_suffix="closing_policy",
+                entity_id="select.quizrooms_closing_policy",
+                icon="mdi:flag-checkered",
+            ),
+            QuizRoomsAccessConfigSelect(
+                coordinator,
+                entry,
+                config_key="lockdown_scope",
+                allowed_options=list(ALLOWED_LOCKDOWN_SCOPES),
+                translation_key="lockdown_scope",
+                unique_suffix="lockdown_scope",
+                entity_id="select.quizrooms_lockdown_scope",
+                icon="mdi:account-child-outline",
+            ),
             QuizRoomsStagePresetSelect(
                 coordinator,
                 entry,
@@ -222,6 +256,47 @@ class QuizRoomsTVThemeSelect(_QuizRoomsBaseSelect):
                 is_admin=True,
             )
         except EngineError as err:
+            raise HomeAssistantError(err.message) from err
+        self.async_write_ha_state()
+
+
+class QuizRoomsAccessConfigSelect(_QuizRoomsBaseSelect):
+    """Configuration select bound to an AccessScheduleConfig enum setting."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(
+        self,
+        coordinator: QuizRoomsCoordinator,
+        entry: ConfigEntry,
+        *,
+        config_key: str,
+        allowed_options: list[str],
+        translation_key: str,
+        unique_suffix: str,
+        entity_id: str,
+        icon: str,
+    ) -> None:
+        super().__init__(coordinator, entry)
+        self._config_key = config_key
+        self._attr_options = list(allowed_options)
+        self._attr_translation_key = translation_key
+        self._attr_unique_id = f"{entry.entry_id}_{unique_suffix}"
+        self._attr_icon = icon
+        self.entity_id = entity_id
+
+    @property
+    def current_option(self) -> str:
+        return str(
+            getattr(self._coordinator.access_schedule.config, self._config_key, self._attr_options[0])
+        )
+
+    async def async_select_option(self, option: str) -> None:
+        if option not in self._attr_options:
+            raise HomeAssistantError(f"Invalid option '{option}'.")
+        try:
+            await self._coordinator.async_update_access_schedule({self._config_key: option})
+        except AccessScheduleError as err:
             raise HomeAssistantError(err.message) from err
         self.async_write_ha_state()
 

@@ -127,8 +127,8 @@ flowchart TD
 
 - **Custom Sidebar Icon:** `sidebar-icon.js` registers the `quizrooms:logo` custom icon set with `window.customIcons` so the QuizRooms vector logo appears natively in Home Assistant's left navigation rail.
 - **Encapsulated Shadow DOM Web Component:** `<quizrooms-admin-panel>` authenticates every API call with `hass.fetchWithAuth(...)` and invokes Home Assistant services via `hass.callService(...)`.
-- **Pinned KPI Strip + 3-Tab Workspace (with Header Version Badge):**
-  - **Header & Pinned KPI Strip:** Displays the live integration version badge (`v1.2.x`), active rooms/limit, connected players, loaded packs count, and Network Guard status across a single-row 3-column mobile-friendly tab bar (`Live & TV`, `Stage`, `Packs`).
+- **Pinned KPI Strip + 4-Tab Workspace (with Header Version Badge & Master Access Toggle):**
+  - **Header & Pinned KPI Strip:** Displays the live integration version badge (`v1.3.x`), a persistent one-tap **Global Open/Closed Master Toggle** pill (always visible across all tabs), active rooms/limit, connected players, loaded packs count, and Network Guard status across a 4-column mobile-friendly tab bar (`Live & TV`, `Stage`, `Schedule`, `Packs`).
   - **Tab 1 — Live Rooms & TV:**
     - Active Rooms Monitor for both public and private rooms with cover thumbnails, player avatar pills & scores, `Start`, `Pause/Resume`, `Advance`, `Follow on TV`, **`✨ Stage On` / `✨ Stage Active`** room-arming toggle (plus `✨ Stage Armed` badge), `Force Close`, inline **Show Join QR** popover (rendered locally via bundled `qrcode.js`), and `number.quizrooms_max_rooms` editor.
     - TV Dashboard Remote & Smart TV Launcher listing **only currently connected supported Smart TV `media_player`s** (`webostv`, `androidtv`, `androidtv_remote`, `samsungtv`, `samsungtv_smart`, `samsungtv_tizen`) with one-click **Open Dashboard**.
@@ -138,6 +138,9 @@ flowchart TD
     - **Dirty-State Guard:** Unsaved indicator dot on the tab, accented pulsing **Save Stage Settings** button, and a **Discard / Reset** button.
     - **Stage Lights (`light.*`):** Dedicated **Selected Lights** summary chip strip (name, `RGB`/`Dimmer`/`Switch`/`Offline` badge, individual `×` remove, and **Clear all**) above a stable non-jumping filterable checklist.
     - **Multilingual Speaker Announcer (`media_player.*` + `tts.*`):** Supports `Auto`, `English`, `Arabic`, `German`, `French`, `Spanish`, and `Portuguese`, an independent **Read Questions & Answers Aloud** (`speaker_read_qa`) toggle separate from Announcer Preset (works in both Standard and Early Learner modes, including `"Good try!"` prompts), optional predefined volume slider (`5%–100%` + quick presets), instant test buttons, and an automatic lock banner whenever External Access is enabled.
-  - **Tab 3 — Packs & Import:**
+  - **Tab 3 — Access & Schedule (Parental Controls):**
+    - **Live Status, Daily Playtime Meter & Quick Parent Overrides:** Displays live open/closed reason, today's active playtime progress bar, **Reset Today's Timer**, and one-tap **`+15m / +30m / +60m Bonus`**, **`Lock 1 hr / 2 hrs`**, and **`Clear Override`** controls.
+    - **Weekly Timetable & HA `schedule.*` Picker:** Toggle schedule enforcement, pick Built-in Mon–Sun Schedule (1–3 time windows/day + one-click presets: *School Week*, *Weekends Only*, *Daily 15:00–19:00*, *Copy Mon → Weekdays/All*) or link an auto-discovered Home Assistant `schedule.*` helper, plus Daily Playtime Limit chips, Closing Policy (`Finish Current Game` vs `Close Immediately`), Warning Lead Time, Max Grace Cap, Lockdown Scope (`All` vs `Kids Only`), Custom Closed Message (EN/AR), and dirty-state Save/Discard guards.
+  - **Tab 4 — Packs & Import:**
     - Drag-and-drop `.json`/`.zip` pack uploader with validation feedback, overwrite option, downloadable sample template, and collapsible schema guide.
     - **Installed Packs Manager:** Responsive 2-column card grid on wide screens (`>= 820px`), live search box, `All / Built-in / Custom / 🧸 Early Learner` filter pills, `🧸 Early Learner` pack badges, built-in deletion protection, and an expandable full-width **Preview Questions** drawer (`GET /quizrooms/api/admin/packs/{pack_id}/preview`) displaying difficulty breakdown (`Easy / Medium / Hard`), choice thumbnails, and sample questions.

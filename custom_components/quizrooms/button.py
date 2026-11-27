@@ -9,6 +9,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .access_schedule import AccessScheduleError
 from .const import DOMAIN
 from .coordinator import QuizRoomsCoordinator, build_device_info
 from .stage_effects import StageEffectError
@@ -23,8 +24,10 @@ async def async_setup_entry(
     coordinator: QuizRoomsCoordinator = hass.data[DOMAIN]["coordinator"]
     async_add_entities(
         [
+            QuizRoomsGrantBonusTimeButton(coordinator, entry),
             QuizRoomsRestoreStageLightsButton(coordinator, entry),
             QuizRoomsCloseAllRoomsButton(coordinator, entry),
+            QuizRoomsResetDailyPlaytimeButton(coordinator, entry),
             QuizRoomsReloadPacksButton(coordinator, entry),
         ]
     )
@@ -45,6 +48,40 @@ class _QuizRoomsBaseButton(ButtonEntity):
         if self._unsub is not None:
             self._unsub()
             self._unsub = None
+
+
+class QuizRoomsGrantBonusTimeButton(_QuizRoomsBaseButton):
+    """One-tap parent pass granting temporary bonus open time and daily budget minutes."""
+
+    _attr_translation_key = "grant_bonus_time"
+    _attr_icon = "mdi:timer-plus-outline"
+
+    def __init__(self, coordinator: QuizRoomsCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator, entry)
+        self._attr_unique_id = f"{entry.entry_id}_grant_bonus_time"
+        self.entity_id = "button.quizrooms_grant_bonus_time"
+
+    async def async_press(self) -> None:
+        try:
+            await self._coordinator.async_grant_bonus_time()
+        except AccessScheduleError as err:
+            raise HomeAssistantError(err.message) from err
+
+
+class QuizRoomsResetDailyPlaytimeButton(_QuizRoomsBaseButton):
+    """Reset today's accrued QuizRooms playtime counter back to 0 minutes."""
+
+    _attr_translation_key = "reset_daily_playtime"
+    _attr_icon = "mdi:timer-refresh-outline"
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, coordinator: QuizRoomsCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator, entry)
+        self._attr_unique_id = f"{entry.entry_id}_reset_daily_playtime"
+        self.entity_id = "button.quizrooms_reset_daily_playtime"
+
+    async def async_press(self) -> None:
+        await self._coordinator.async_reset_daily_playtime()
 
 
 class QuizRoomsRestoreStageLightsButton(_QuizRoomsBaseButton):

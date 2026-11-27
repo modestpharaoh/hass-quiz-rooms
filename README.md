@@ -144,11 +144,16 @@ Available during initial setup and anytime under **Settings → Devices & Servic
 
 ## Device & Entities
 
-All **18 entities** are grouped under a single Home Assistant **Service Device** (`QuizRooms`) and push live state reactively without polling:
+All **36 entities** are grouped under a single Home Assistant **Service Device** (`QuizRooms`) and push live state reactively without polling:
 
 ### Primary Controls & Status
 | Entity ID | Platform | State / Options | Details & Attributes |
 | --- | --- | --- | --- |
+| `switch.quizrooms_enabled` | `switch` | `on` / `off` | **Global Master Switch** — turning off locks `/play` and `/tv` immediately (closing rooms & restoring Stage lights) and shows the bilingual Closed Screen. |
+| `binary_sensor.quizrooms_open` | `binary_sensor` | `on` / `off` | Live effective open/closed status respecting master switch, weekly/HA schedule, daily playtime cap, and parent overrides. Attributes: `state_detail`, `reason`, `lockdown_scope`, `next_open_at`, `next_close_at`, `override_mode`, `override_until`, `daily_minutes_used`, `daily_limit_minutes`, `daily_minutes_remaining`, `today_windows`, `custom_closed_message`. |
+| `sensor.quizrooms_daily_playtime` | `sensor` | Integer (`min`) | Active gameplay minutes used today (`device_class: duration`, `state_class: total_increasing`, persisted across restarts). Attributes: `date`, `limit_minutes`, `bonus_minutes_today`, `remaining_minutes`, `games_played_today`. |
+| `sensor.quizrooms_next_schedule_change` | `sensor` | Timestamp | Next scheduled open or close time (`device_class: timestamp`). Attributes: `next_action` (`open` \| `close`), `reason`, `state_detail`. |
+| `button.quizrooms_grant_bonus_time` | `button` | Press | One-tap parent pass granting `+15 min` temporary open override & daily budget top-up (great for NFC tags, wall tablets, and Assist!). |
 | `switch.quizrooms_stage_effects` | `switch` | `on` / `off` | Enables/disables built-in Stage Effects (`unavailable` when External Access is enabled; turning off disarms any staged room & restores lights). |
 | `select.quizrooms_stage_room` | `select` | `"None"` or active room code | Arm Stage Effects on a specific room (auto-following on TV), or choose `"None"` to disarm & restore lights. Attributes: `room_name`, `phase`, `round`, `total_rounds`, `suspended`, `auto_return_at_ms`. |
 | `select.quizrooms_tv_followed_room` | `select` | `"Overview"` or active room code | Displays and steers the TV Studio Dashboard (`is_admin=True`). Attributes: `mode`, `room_code`, `room_name`, `theme`, `stage_room_code`. |
@@ -162,13 +167,20 @@ All **18 entities** are grouped under a single Home Assistant **Service Device**
 | Entity ID | Platform | Values / Range | Purpose |
 | --- | --- | --- | --- |
 | `number.quizrooms_max_rooms` | `number` | `1` – `50` (default `5`) | Persisted via `RestoreEntity`. Lowering mid-game blocks new rooms without disrupting active games. |
+| `number.quizrooms_daily_time_limit` | `number` | `0` – `720` min (step `5`, `0` = Unlimited) | Kids daily active playtime budget (persisted across restarts, resets at local midnight). |
 | `number.quizrooms_stage_auto_return_seconds` | `number` | `5` – `300` s (default `30` s) | Delay before automatically returning TV to the staged room from Overview. |
+| `switch.quizrooms_schedule_enabled` | `switch` | `on` / `off` | Enable/disable automatic open-hours schedule enforcement without losing saved weekday windows. |
+| `switch.quizrooms_schedule_monday` … `sunday` *(7 entities)* | `switch` | `on` / `off` | Enable or lock individual days of the week directly in Home Assistant (attributes expose configured time windows). |
+| `select.quizrooms_schedule_source` | `select` | `weekly` \| `ha_schedule` | Use QuizRooms' built-in Mon–Sun multi-window timetable or link a native Home Assistant `schedule.*` helper entity. |
+| `select.quizrooms_closing_policy` | `select` | `finish_current_game` \| `close_immediately` | Let running games finish cleanly (blocking new games/rematches, bounded by max grace cap) or close immediately. |
+| `select.quizrooms_lockdown_scope` | `select` | `all` \| `kids_only` | Lock all of QuizRooms or restrict scheduled/budget lockouts strictly to Early Learner / Kids Mode. |
 | `select.quizrooms_tv_theme` | `select` | `auto` \| `light` \| `dark` | Push TV Studio theme override (works in HA Scenes). |
 | `select.quizrooms_stage_light_preset` | `select` | `off` \| `studio_showdown` \| `subtle_cue` \| `dramatic_pulse` | Switch light choreography style per Scene. |
 | `select.quizrooms_stage_speaker_preset` | `select` | `off` \| `finale_only` \| `winner_and_finale` \| `full_show_host` | Switch speaker announcer verbosity per Scene. |
 | `switch.quizrooms_stage_allow_tv_overview` | `switch` | `on` / `off` | Allow/lock switching TV to Overview while a room is staged. |
 | `switch.quizrooms_stage_suspend_on_overview` | `switch` | `on` / `off` | Suspend Stage Effects when TV switches to Overview. |
 | `switch.quizrooms_stage_auto_return` | `switch` | `on` / `off` | Enable/disable auto-returning TV to the staged room from Overview. |
+| `button.quizrooms_reset_daily_playtime` | `button` | Press | Reset today's accrued playtime and bonus counter back to `0` minutes. |
 | `button.quizrooms_reload_packs` | `button` | Press | Reload built-in & custom packs from disk without interrupting running games. |
 | `sensor.quizrooms_installed_packs` | `sensor` (`DIAGNOSTIC`) | Integer (e.g. `61`) | Attributes: `builtin_count`, `custom_count`, `early_learner_count`, `total_questions`. |
 
@@ -177,6 +189,29 @@ All **18 entities** are grouped under a single Home Assistant **Service Device**
 ## Home Assistant Actions (Services)
 
 Parameterized commands and structured response queries (`response_variable`) under the `quizrooms` domain (stateful toggles & pickers live on the native entities above):
+
+### `quizrooms.set_day_schedule`
+Configure open hours (1–3 `{start, end}` `HH:MM` windows) and enabled state for a specific weekday (`mon`–`sun`) or preset group (`weekdays`, `weekend`, `all`).
+
+```yaml
+action: quizrooms.set_day_schedule
+data:
+  day: weekdays
+  enabled: true
+  windows:
+    - start: "16:00"
+      end: "18:30"
+```
+
+### `quizrooms.set_access_override`
+Grant temporary bonus open time (`open_for`), temporarily lock QuizRooms (`close_for`, with optional `custom_message`), or clear an active override (`clear`) without modifying the weekly schedule.
+
+```yaml
+action: quizrooms.set_access_override
+data:
+  mode: open_for
+  duration_minutes: 30
+```
 
 ### `quizrooms.control_room`
 Run a lifecycle action on an active room (`start`, `pause`, `resume`, `toggle_pause`, `next_step`, `play_again`, or `close`) — ideal for physical Zigbee/BLE couch "Host Clicker" buttons.
@@ -236,6 +271,8 @@ Open **Sidebar → QuizRooms → Stage Effects** to pair your living-room device
 | --- | --- | --- |
 | `quizrooms_phase_changed` | Round starts (`round_start`), 5 seconds left (`final_countdown`), answer revealed (`round_reveal`), paused/resumed (`paused` / `resumed`), or rematch (`play_again`) | `room_code`, `room_name`, `is_tv_followed`, `phase`, `sub_event`, `round_number`, `total_rounds`, `language`, `timer` (`duration_seconds`, `remaining_seconds`), `round_result` (`any_correct`, `majority_correct`, `none_correct`, `round_winner`, `overall_leader`) |
 | `quizrooms_finale` | Game reaches Grand Finale podium | `room_code`, `room_name`, `is_tv_followed`, `language`, `is_tie`, `winner`, `co_winners`, `podium` (top 3), `awards` |
+| `quizrooms_availability_changed` | QuizRooms transitions between open, closing/grace, and closed | `open`, `state_detail`, `reason`, `lockdown_scope`, `next_open_at`, `next_close_at`, `daily_minutes_used`, `daily_limit_minutes` |
+| `quizrooms_closing_soon` | Enters the configured closing-soon warning window (default 5 min before close or daily limit) | `minutes_remaining`, `reason`, `closes_at`, `active_rooms` |
 
 ### Example YAML Automation
 ```yaml

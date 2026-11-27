@@ -6,6 +6,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.3.0] - 2026-11-27
+
+Global Access Control, Per-Day Weekly Schedule, Kids Screen-Time Governance, Bilingual Closed Screens, and 18 new Home Assistant entities + 2 actions.
+
+### Added
+- **Global Master Access Switch & Persistent Admin Header Control (`access_schedule.py`, `switch.py`, `admin-panel.js`):** Added `switch.quizrooms_enabled` and an always-visible Open/Closed master toggle pill in the Admin Panel top header so parents and HA admins can immediately lock or unlock QuizRooms from any tab, dashboard, automation, or Assist voice command.
+- **Weekly Open-Hours Schedule & Optional Home Assistant `schedule.*` Helper (`access_schedule.py`, `coordinator.py`, `admin-panel.js`):**
+  - Built-in Monday–Sunday timetable supporting per-day enable/disable toggles, **1 to 3 time windows per day** (with automatic overlap merging and `24:00` midnight end support), and one-click Admin presets (*School Week*, *Weekends Only*, *Daily 15:00–19:00*, *Copy Mon → Weekdays*, *Copy Mon → All*).
+  - Optional native Home Assistant `schedule.*` helper integration (`select.quizrooms_schedule_source` = `ha_schedule`) with automatic `async_track_state_change_event` subscription and clean teardown on reload/shutdown.
+- **Kids Daily Playtime Budget & Quick Parent Passes (`access_schedule.py`, `number.py`, `sensor.py`, `button.py`):**
+  - Optional daily active-playtime cap (`number.quizrooms_daily_time_limit`, `0–720` min; `0` = Unlimited) tracked only while games are `in_progress`, persisted via Home Assistant's async `Store` (`quizrooms.access_runtime`) so HA restarts cannot reset today's timer, and automatically reset at local midnight.
+  - One-tap parent overrides via `button.quizrooms_grant_bonus_time` (`+15 min` bonus open pass + daily budget top-up), `button.quizrooms_reset_daily_playtime`, Admin quick buttons (`+15/+30/+60m Bonus`, `Lock 1/2 hrs`, `Clear Override`), and `quizrooms.set_access_override` / `quizrooms.set_day_schedule` actions.
+- **Graceful Closing Policy & Optional Kids-Only Lockdown Scope (`access_schedule.py`, `coordinator.py`, `select.py`):**
+  - Default **`finish_current_game`** policy displays a configurable *"Closing Soon"* warning banner (`closing_warning_minutes`, default `5` min) and emits LAN-only `quizrooms_closing_soon` / `quizrooms_availability_changed` events, closes idle lobbies at closing time, blocks new rooms/rematches while letting running games finish (bounded by `grace_max_minutes`, default `15` min), then cleanly closes and restores Stage Lights.
+  - Optional **`lockdown_scope`** (`all` vs. `kids_only`) lets parents restrict scheduled/budget lockouts strictly to Early Learner / Kids Mode while keeping general adult trivia playable.
+- **Bilingual Closed Screens & Auto-Wake (`play.html`, `play.js`, `tv.html`, `tv.js`, `theme.css`):** Dedicated `/quizrooms/play` and 16:9 `/quizrooms/tv` Closed Screens (EN + AR/RTL, neutral dark/light themes, Overscan Safe Zone & lite-TV compatible) showing closure reason, optional custom parent message, today's hours, and a live `1 Hz` countdown to next reopen — waking automatically via WebSocket `availability_update` when QuizRooms opens.
+- **Hard Server-Side Enforcement & 18 New Entities (36 Total) + 2 Actions (8 Total):** Enforces closure with HTTP `423 Locked` and WebSocket `quizrooms_closed` / `quizrooms_closing` errors while redacting active rooms from `/api/public/bootstrap` and keeping Admin APIs (`/api/admin/schedule`, `/api/admin/schedule/override`) always accessible to HA admins. Fixed Admin Panel's Reload Packs button to call `button.press` on `button.quizrooms_reload_packs`.
+- **Tests & Docs:** Added `tests/test_access_schedule.py` covering schedule boundaries, precedence, daily playtime persistence, graceful vs. immediate closing, `kids_only` scope, HTTP `423`/WS enforcement, XSS/input validation, and zero-leak shutdown (`80` offline tests total).
+
+---
+
 ## [1.2.0] - 2026-11-27
 
 HACS Default security review & Home Assistant native Entities/Actions release — explicit Admin-Armed Stage Room, scoped TV follow, configurable Overview lock & auto-return, 18 native HA entities, and 6 streamlined actions.
