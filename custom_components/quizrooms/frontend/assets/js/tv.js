@@ -24,6 +24,7 @@
     deltaClearTimer: null,
     attractPage: 0,
     attractTimer: null,
+    autoReturnTimer: null,
   };
 
   function playerKey(p) {
@@ -73,6 +74,42 @@
       clearInterval(state.attractTimer);
       state.attractTimer = null;
     }
+  }
+
+  function stopAutoReturnTimer() {
+    if (state.autoReturnTimer) {
+      clearInterval(state.autoReturnTimer);
+      state.autoReturnTimer = null;
+    }
+  }
+
+  function isTVOverviewLocked() {
+    const stageCode = state.tv && state.tv.stage_room_code;
+    return Boolean(
+      state.tv.mode === "follow" &&
+      state.room &&
+      stageCode &&
+      state.room.code === stageCode &&
+      state.tv.stage_allow_overview === false
+    );
+  }
+
+  function startAutoReturnTimer() {
+    stopAutoReturnTimer();
+    const targetMs = state.tv && state.tv.stage_auto_return_at_ms;
+    if (!targetMs || !state.tv.stage_room_code || state.tv.mode === "follow") return;
+    const tick = () => {
+      const secEl = document.getElementById("tv-auto-return-sec");
+      if (!secEl || !state.tv.stage_auto_return_at_ms || state.tv.mode === "follow") {
+        stopAutoReturnTimer();
+        return;
+      }
+      const rem = Math.max(0, Math.ceil((state.tv.stage_auto_return_at_ms - (Date.now() + state.serverOffsetMs)) / 1000));
+      secEl.textContent = String(rem);
+      if (rem <= 0) stopAutoReturnTimer();
+    };
+    tick();
+    state.autoReturnTimer = setInterval(tick, 1000);
   }
 
   function getFeaturedPacks() {
@@ -354,13 +391,25 @@
   }
 
   function applyTVConfig(tvCfg) {
-    state.tv = Object.assign({ mode: "overview", room_code: null, theme: null }, tvCfg);
+    state.tv = Object.assign(
+      {
+        mode: "overview",
+        room_code: null,
+        theme: null,
+        stage_room_code: null,
+        stage_allow_overview: true,
+        stage_auto_return_enabled: true,
+        stage_auto_return_seconds: 30,
+        stage_auto_return_at_ms: null,
+      },
+      tvCfg
+    );
     if (tvCfg.theme && window.QuizRoomsTheme) {
       window.QuizRoomsTheme.setMode(tvCfg.theme, { persist: true });
     }
     const overviewBtn = document.getElementById("tv-overview-btn");
     if (overviewBtn) {
-      overviewBtn.classList.toggle("hidden", state.tv.mode !== "follow");
+      overviewBtn.classList.toggle("hidden", state.tv.mode !== "follow" || isTVOverviewLocked());
     }
   }
 
@@ -541,7 +590,10 @@
         const main = document.getElementById("tv-main");
         const overviewBtn = document.getElementById("tv-overview-btn");
         if (overviewBtn) {
-          overviewBtn.classList.toggle("hidden", !(state.tv.mode === "follow" && state.room));
+          overviewBtn.classList.toggle(
+            "hidden",
+            !(state.tv.mode === "follow" && state.room) || isTVOverviewLocked()
+          );
         }
 
         // Preserve TV D-Pad focus on the currently focused Overview room card across refreshes
@@ -553,6 +605,7 @@
 
         if (state.tv.mode === "follow" && state.room) {
           stopAttractTimer();
+          stopAutoReturnTimer();
           const stageChanged = renderFollowMode(main, state.room);
           if (state.room.phase === "question" && !state.room.paused && state.room.question && state.room.question.timer_seconds > 0) {
             if (stageChanged || !state.timerId) startTimerLoop();
@@ -614,11 +667,30 @@
         }
 
         stopAttractTimer();
+        const stageCode = (state.tv && state.tv.stage_room_code) || null;
+        const autoReturnAtMs = (state.tv && state.tv.stage_auto_return_at_ms) || null;
+        const autoReturnRem = autoReturnAtMs
+          ? Math.max(0, Math.ceil((autoReturnAtMs - (Date.now() + state.serverOffsetMs)) / 1000))
+          : 0;
+        const stageBannerHtml =
+          stageCode && autoReturnAtMs && state.tv.stage_auto_return_enabled !== false
+            ? `<div class="studio-card" style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 18px;margin-bottom:14px;border-color:var(--accent-primary);">
+                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                  <span class="badge badge-lobby">✨ Stage Active</span>
+                  <span style="font-weight:700;">Returning to Stage Room <strong class="mono">${esc(stageCode)}</strong> in <strong id="tv-auto-return-sec" class="mono">${autoReturnRem}</strong>s…</span>
+                </div>
+                <button type="button" class="btn btn-primary btn-sm" data-follow-code="${esc(stageCode)}">Return Now</button>
+              </div>`
+            : "";
+
         main.innerHTML = `
+      ${stageBannerHtml}
       <div class="tv-overview-grid">
         ${rooms
             .map((r) => {
               const qr = window.QuizRoomsQR ? window.QuizRoomsQR.toSVG(joinUrl(r.code)) : "";
+              const isStagedRoom = Boolean(stageCode && r.code === stageCode);
+              const followBlocked = Boolean(stageCode && !isStagedRoom);
               let statusClass = "badge-live";
               let statusText = `Round ${r.current_round} / ${r.total_rounds}`;
               if (r.status === "lobby") {
@@ -641,8 +713,12 @@
                 )
                 .join("");
 
+              const cardAttrs = followBlocked
+                ? `class="studio-card tv-room-card animate-in" style="opacity:0.76;cursor:default;" dir="${r.rtl ? "rtl" : "auto"}"`
+                : `class="studio-card tv-room-card animate-in" data-follow-code="${esc(r.code)}" tabindex="0" role="button" aria-label="Follow room ${esc(r.code)}" dir="${r.rtl ? "rtl" : "auto"}"`;
+
               return `
-              <article class="studio-card tv-room-card animate-in" data-follow-code="${esc(r.code)}" tabindex="0" role="button" aria-label="Follow room ${esc(r.code)}" dir="${r.rtl ? "rtl" : "auto"}">
+              <article ${cardAttrs}>
                 <div>
                   <div style="display:flex;align-items:center;gap:14px;margin-bottom:6px;">
                     ${r.cover_url ? `<img src="${esc(r.cover_url)}" alt="" style="width:58px;height:58px;border-radius:14px;object-fit:cover;flex:none;border:1px solid var(--border-subtle);" width="58" height="58" />` : ""}
@@ -653,24 +729,32 @@
                   </div>
                   <p class="tv-room-sub" dir="auto">${esc((r.pack_titles || []).join(" · "))}</p>
                   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                    ${isStagedRoom ? `<span class="badge badge-lobby">✨ Stage Active</span>` : ""}
                     <span class="badge ${statusClass}">${esc(statusText)}</span>
                     <span class="badge">${r.player_count} Player${r.player_count === 1 ? "" : "s"}</span>
                     ${r.kids_mode ? `<span class="badge badge-lobby">🧸 Early Learner</span>` : ""}
                     ${diffBadgeHtml(r.difficulty)}
                     ${r.bonus_round ? `<span class="badge badge-accent">★ Bonus</span>` : ""}
                     ${r.unique_answers_only ? `<span class="badge badge-accent">No Repeats</span>` : ""}
-                    <button type="button" class="btn btn-primary btn-sm" tabindex="-1" data-follow-code="${esc(r.code)}">Follow</button>
+                    ${followBlocked
+                      ? `<span class="badge">Stage Locked</span>`
+                      : `<button type="button" class="btn btn-primary btn-sm" tabindex="-1" data-follow-code="${esc(r.code)}">${isStagedRoom ? "Return to Stage" : "Follow"}</button>`}
                   </div>
                   ${leaders ? `<div class="tv-mini-leaders">${leaders}</div>` : ""}
                 </div>
                 <div class="tv-room-qr">
                   <div class="qr-white-frame">${qr}</div>
-                  <span style="font-size:0.8rem;color:var(--text-muted);font-weight:700;">Scan or select to follow</span>
+                  <span style="font-size:0.8rem;color:var(--text-muted);font-weight:700;">${followBlocked ? "Scan to join · View only" : "Scan or select to follow"}</span>
                 </div>
               </article>`;
             })
             .join("")}
       </div>`;
+        if (stageCode && autoReturnAtMs && state.tv.stage_auto_return_enabled !== false) {
+          startAutoReturnTimer();
+        } else {
+          stopAutoReturnTimer();
+        }
       }
 
       function buildLockBadgesHtml(players, showLockState) {
@@ -1151,7 +1235,7 @@
             evt.keyCode === 461 ||
             evt.keyCode === 10009
           ) {
-            if (state.tv.mode === "follow" && state.room) {
+            if (state.tv.mode === "follow" && state.room && !isTVOverviewLocked()) {
               evt.preventDefault();
               setTVMode("overview");
             }

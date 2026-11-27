@@ -671,7 +671,7 @@ def test_branch_security_and_memory_audit_regressions(tmp_path: Path) -> None:
         None,
         StageEffectsConfig(
             enabled=True,
-            only_tv_followed_room=False,
+            suspend_on_tv_overview=False,
             speaker_entity="tts.piper",
             speaker_read_qa=True,
         ),
@@ -679,7 +679,14 @@ def test_branch_security_and_memory_audit_regressions(tmp_path: Path) -> None:
     director._schedule_tts = lambda _msg, _lang: None  # type: ignore[method-assign]
     for i in range(90):
         director.handle_phase_event(
-            {"room_code": f"R{i:03d}", "sub_event": "try_again", "rtl": False, "language": "en"}
+            {
+                "room_code": f"R{i:03d}",
+                "is_stage_room": True,
+                "is_tv_followed": True,
+                "sub_event": "try_again",
+                "rtl": False,
+                "language": "en",
+            }
         )
     assert len(director._last_try_again_tts_at) <= 64
     director.cancel_active_effects()

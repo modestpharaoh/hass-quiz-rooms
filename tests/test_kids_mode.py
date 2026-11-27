@@ -522,6 +522,7 @@ def test_stage_effects_read_qa_standard_mode_and_try_again_speaker(tmp_path: Pat
 
     try_ev = {
         "room_code": room.code,
+        "is_stage_room": True,
         "is_tv_followed": True,
         "kids_mode": True,
         "language": "en",

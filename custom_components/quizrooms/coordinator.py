@@ -145,6 +145,10 @@ class QuizRoomsCoordinator:
         self.stage_director = StageDirector(hass)
         self.custom_lan_base_url: str = DEFAULT_CUSTOM_LAN_BASE_URL
         self.tv_state = TVState()
+        self.stage_room_code: str | None = None
+        self._stage_auto_return_task: asyncio.Task[None] | None = None
+        self._stage_auto_return_at: float | None = None
+        self.stage_auto_return_override_seconds: float | None = None
 
         self._ws_clients: set[WSClient] = set()
         self._room_timers: dict[str, asyncio.Task[None]] = {}
@@ -231,8 +235,10 @@ class QuizRoomsCoordinator:
             self.stage_director.update_config(options.get(CONF_STAGE_EFFECTS) or {})
 
         # Dynamic security revocation: if External Access is enabled at runtime, immediately
-        # cancel countdown warnings & stage pulses and restore any snapshotted lights.
+        # disarm stage room, cancel countdown warnings & stage pulses, and restore lights.
         if not self.is_stage_events_allowed():
+            self.stage_room_code = None
+            self._cancel_stage_auto_return()
             for task in list(self._warning_timers.values()):
                 if not task.done():
                     task.cancel()
@@ -244,6 +250,137 @@ class QuizRoomsCoordinator:
                 pass
             else:
                 self.stage_director.schedule_restore_lights(0.0)
+
+    def is_room_stage_armed(self, code: str) -> bool:
+        """Return True iff an HA Admin explicitly armed Stage Effects for this room."""
+        return bool(self.stage_room_code and self.stage_room_code == code)
+
+    def serialize_tv_state(self) -> dict[str, Any]:
+        """Return synchronized TV state enriched with active Stage Room & auto-return metadata."""
+        cfg = self.stage_director.config
+        data = self.tv_state.to_dict()
+        data["stage_room_code"] = self.stage_room_code
+        data["stage_allow_overview"] = bool(cfg.allow_tv_overview_while_staged)
+        data["stage_suspend_on_overview"] = bool(cfg.suspend_on_tv_overview)
+        data["stage_auto_return_enabled"] = bool(cfg.auto_return_enabled)
+        data["stage_auto_return_seconds"] = int(cfg.auto_return_seconds)
+        data["stage_auto_return_at_ms"] = (
+            int(self._stage_auto_return_at * 1000) if self._stage_auto_return_at is not None else None
+        )
+        return data
+
+    def _cancel_stage_auto_return(self) -> None:
+        try:
+            current = asyncio.current_task()
+        except RuntimeError:
+            current = None
+        task = self._stage_auto_return_task
+        self._stage_auto_return_task = None
+        self._stage_auto_return_at = None
+        if task is not None and not task.done() and task is not current:
+            task.cancel()
+
+    def _schedule_stage_auto_return(self) -> None:
+        self._cancel_stage_auto_return()
+        cfg = self.stage_director.config
+        if (
+            not self.is_stage_events_allowed()
+            or not cfg.enabled
+            or not self.stage_room_code
+            or not cfg.allow_tv_overview_while_staged
+            or not cfg.auto_return_enabled
+            or self.tv_state.mode != TV_MODE_OVERVIEW
+        ):
+            return
+        delay = (
+            float(self.stage_auto_return_override_seconds)
+            if self.stage_auto_return_override_seconds is not None
+            else float(max(5, int(cfg.auto_return_seconds)))
+        )
+        if delay <= 0:
+            return
+        target_code = self.stage_room_code
+        self._stage_auto_return_at = self.engine._now() + delay
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            self._stage_auto_return_at = None
+            return
+        self._stage_auto_return_task = asyncio.create_task(
+            self._stage_auto_return_worker(target_code, delay)
+        )
+
+    async def _stage_auto_return_worker(self, room_code: str, delay: float) -> None:
+        try:
+            await asyncio.sleep(delay)
+            if (
+                self.stage_room_code == room_code
+                and self.tv_state.mode == TV_MODE_OVERVIEW
+                and self.stage_director.config.enabled
+                and self.stage_director.config.auto_return_enabled
+                and self.engine.get_room(room_code) is not None
+            ):
+                self._stage_auto_return_at = None
+                self._stage_auto_return_task = None
+                await self.async_set_tv_mode(
+                    mode=TV_MODE_FOLLOW,
+                    room_code=room_code,
+                    is_admin=True,
+                )
+        except asyncio.CancelledError:
+            return
+        except Exception:
+            _LOGGER.exception("Error in stage auto-return worker for room %s", room_code)
+        finally:
+            if self._stage_auto_return_task is asyncio.current_task():
+                self._stage_auto_return_task = None
+                self._stage_auto_return_at = None
+
+    async def async_set_stage_room(self, room_code: str | None) -> dict[str, Any]:
+        """Explicitly arm or disarm Stage Effects for a specific room (HA Admin only)."""
+        if not self.is_stage_events_allowed():
+            raise StageEffectError(
+                "stage_effects_disabled_external_mode",
+                "Smart-Home Stage Effects & HA Events are disabled while External Access is enabled.",
+                status_code=409,
+            )
+
+        norm = (room_code or "").strip().upper() or None
+        if norm is None:
+            self.stage_room_code = None
+            self._cancel_stage_auto_return()
+            self.stage_director.cancel_active_effects()
+            await self.stage_director.async_restore_lights()
+            await self.broadcast_tv_mode()
+            return {"stage_room_code": None, "tv": self.serialize_tv_state()}
+
+        if not self.stage_director.config.enabled:
+            raise StageEffectError(
+                "stage_effects_disabled",
+                "Enable Built-In Stage Effects in the Stage tab before arming a room.",
+                status_code=409,
+            )
+
+        room = self.engine.get_room(norm)
+        if room is None:
+            raise StageEffectError(
+                "room_not_found",
+                f"Room '{norm}' was not found.",
+                status_code=404,
+            )
+
+        if self.stage_room_code and self.stage_room_code != room.code:
+            self.stage_director.cancel_active_effects()
+            self.stage_director.schedule_restore_lights(0.0)
+
+        self.stage_room_code = room.code
+        self._cancel_stage_auto_return()
+        tv_state = await self.async_set_tv_mode(
+            mode=TV_MODE_FOLLOW,
+            room_code=room.code,
+            is_admin=True,
+        )
+        return {"stage_room_code": self.stage_room_code, "tv": tv_state}
 
     async def async_update_stage_config(self, raw_config: dict[str, Any]) -> dict[str, Any]:
         """Validate, apply, and persist Smart-Home Stage Effects settings from Admin Panel."""
@@ -259,8 +396,20 @@ class QuizRoomsCoordinator:
 
         updated = self.stage_director.update_config(raw_config)
         if not updated["enabled"]:
+            self.stage_room_code = None
+            self._cancel_stage_auto_return()
             self.stage_director.cancel_active_effects()
             await self.stage_director.async_restore_lights()
+        elif self.stage_room_code and self.tv_state.mode == TV_MODE_OVERVIEW:
+            if not self.stage_director.config.allow_tv_overview_while_staged:
+                self._cancel_stage_auto_return()
+                await self.async_set_tv_mode(
+                    mode=TV_MODE_FOLLOW,
+                    room_code=self.stage_room_code,
+                    is_admin=True,
+                )
+            else:
+                self._schedule_stage_auto_return()
 
         # Persist inside ConfigEntry options so settings survive HA restarts
         if self._entry is not None:
@@ -271,6 +420,7 @@ class QuizRoomsCoordinator:
                 new_options[CONF_STAGE_EFFECTS] = dict(updated)
                 updater(self._entry, options=new_options)
 
+        await self.broadcast_tv_mode()
         return updated
 
     async def async_run_stage_test(self, effect: str, *, language: str | None = None) -> dict[str, Any]:
@@ -330,6 +480,7 @@ class QuizRoomsCoordinator:
             sub_event=sub_event,
             previous_phase=previous_phase,
             is_tv_followed=self.is_room_tv_followed(room.code),
+            is_stage_room=self.is_room_stage_armed(room.code),
             remaining_seconds=remaining_seconds,
         )
         bus = getattr(self.hass, "bus", None)
@@ -351,6 +502,7 @@ class QuizRoomsCoordinator:
             self.engine,
             room,
             is_tv_followed=self.is_room_tv_followed(room.code),
+            is_stage_room=self.is_room_stage_armed(room.code),
         )
         bus = getattr(self.hass, "bus", None)
         if bus is not None and hasattr(bus, "async_fire"):
@@ -430,6 +582,8 @@ class QuizRoomsCoordinator:
             task.cancel()
         self._warning_timers.clear()
         self._last_try_again_event_at.clear()
+        self.stage_room_code = None
+        self._cancel_stage_auto_return()
 
         await self.stage_director.async_shutdown()
 
@@ -458,11 +612,18 @@ class QuizRoomsCoordinator:
                     _LOGGER.info("Auto-expired %d inactive QuizRooms room(s): %s", len(expired), expired)
                     for code in expired:
                         self._cancel_room_timer(code)
-                        if self.tv_state.room_code == code:
+                        was_staged = self.stage_room_code == code
+                        was_followed = self.tv_state.room_code == code
+                        if was_staged:
+                            self.stage_room_code = None
+                            self._cancel_stage_auto_return()
+                        if was_followed:
                             self.tv_state.mode = TV_MODE_OVERVIEW
                             self.tv_state.room_code = None
+                        if was_staged or was_followed:
                             self.stage_director.cancel_active_effects()
                             self.stage_director.schedule_restore_lights(0.0)
+                            await self.broadcast_tv_mode()
                         await self.broadcast_room_closed(code, reason="Room expired due to inactivity.")
                     self.prune_unused_pinned_media()
                     await self.broadcast_lobby_and_tv()
@@ -755,7 +916,7 @@ class QuizRoomsCoordinator:
         )
         payload = {
             "type": "tv_mode_changed",
-            "tv": self.tv_state.to_dict(),
+            "tv": self.serialize_tv_state(),
             "room": (
                 self.engine.serialize_room_state(followed_room, for_session_token=None)
                 if followed_room is not None
@@ -792,13 +953,34 @@ class QuizRoomsCoordinator:
             raise EngineError("invalid_tv_mode", f"TV mode must be one of {ALLOWED_TV_MODES}.")
 
         target_code: str | None = None
-        if clean_mode == TV_MODE_FOLLOW:
+        if clean_mode == TV_MODE_OVERVIEW:
+            if (
+                not is_admin
+                and self.stage_room_code is not None
+                and not self.stage_director.config.allow_tv_overview_while_staged
+            ):
+                raise EngineError(
+                    "forbidden",
+                    "Switching the TV to Overview is locked by the administrator while a Stage Room is active.",
+                    status_code=403,
+                )
+        elif clean_mode == TV_MODE_FOLLOW:
             if not room_code:
                 raise EngineError("missing_room_code", "room_code is required for Follow mode.")
             room = self.engine.get_room(room_code)
             if room is None:
                 raise EngineError("room_not_found", f"Room '{room_code}' was not found.", status_code=404)
-            if not is_admin and room.settings.visibility != VISIBILITY_PUBLIC:
+            if not is_admin and self.stage_room_code is not None and room.code != self.stage_room_code:
+                raise EngineError(
+                    "forbidden",
+                    "While Stage Effects are armed on a room, only that room can be followed on TV.",
+                    status_code=403,
+                )
+            if (
+                not is_admin
+                and room.settings.visibility != VISIBILITY_PUBLIC
+                and room.code != self.stage_room_code
+            ):
                 raise EngineError(
                     "forbidden",
                     "Private rooms can only be followed on TV by a Home Assistant administrator.",
@@ -817,11 +999,24 @@ class QuizRoomsCoordinator:
 
         self.tv_state.mode = clean_mode
         self.tv_state.room_code = target_code
-        if prev_mode == TV_MODE_FOLLOW and (clean_mode != TV_MODE_FOLLOW or target_code != prev_code):
-            self.stage_director.cancel_active_effects()
-            self.stage_director.schedule_restore_lights(0.0)
+        if clean_mode == TV_MODE_FOLLOW:
+            self._cancel_stage_auto_return()
+            if prev_mode == TV_MODE_FOLLOW and target_code != prev_code and prev_code == self.stage_room_code:
+                self.stage_director.cancel_active_effects()
+                self.stage_director.schedule_restore_lights(0.0)
+        else:
+            if prev_mode == TV_MODE_FOLLOW:
+                if (
+                    self.stage_room_code is None
+                    or prev_code != self.stage_room_code
+                    or self.stage_director.config.suspend_on_tv_overview
+                ):
+                    self.stage_director.cancel_active_effects()
+                    self.stage_director.schedule_restore_lights(0.0)
+            if self.stage_room_code is not None:
+                self._schedule_stage_auto_return()
         await self.broadcast_tv_mode()
-        return self.tv_state.to_dict()
+        return self.serialize_tv_state()
 
     async def async_close_room(
         self,
@@ -833,12 +1028,17 @@ class QuizRoomsCoordinator:
     ) -> None:
         norm_code = (code or "").strip().upper()
         was_followed = self.tv_state.room_code == norm_code
+        was_staged = self.stage_room_code == norm_code
         self.engine.close_room(norm_code, host_token=host_token, is_admin=is_admin)
         self._cancel_room_timer(norm_code)
         self.prune_unused_pinned_media()
+        if was_staged:
+            self.stage_room_code = None
+            self._cancel_stage_auto_return()
         if was_followed:
             self.tv_state.mode = TV_MODE_OVERVIEW
             self.tv_state.room_code = None
+        if was_followed or was_staged:
             self.stage_director.cancel_active_effects()
             self.stage_director.schedule_restore_lights(0.0)
             await self.broadcast_tv_mode()

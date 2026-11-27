@@ -246,6 +246,38 @@ class QuizRoomsAdminPanel extends HTMLElement {
     }
   }
 
+  async _setStageRoom(roomCode = null, btnEl = null) {
+    const origLabel = btnEl ? btnEl.textContent : "";
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.textContent = roomCode ? "Arming…" : "Disarming…";
+    }
+    try {
+      const resp = await this._hass.fetchWithAuth("/quizrooms/api/admin/stage", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "set_room", room_code: roomCode || null }),
+      });
+      const body = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        this._setBanner(body.message || "Failed to update Stage Room", true);
+      } else {
+        this._setBanner(
+          body.message || (roomCode ? `Stage Effects armed on room ${roomCode}.` : "Stage Effects disarmed."),
+          false
+        );
+      }
+      await this._fetchState({ forceLive: true });
+    } catch (err) {
+      this._setBanner("Failed to update Stage Room: " + err.message, true);
+    } finally {
+      if (btnEl && btnEl.isConnected) {
+        btnEl.disabled = false;
+        btnEl.textContent = origLabel;
+      }
+    }
+  }
+
   async _testStageEffect(effect, btnEl = null) {
     if (!effect) return;
     const origLabel = btnEl ? btnEl.textContent : "";
@@ -847,10 +879,22 @@ class QuizRoomsAdminPanel extends HTMLElement {
     if (!mount || !st) return;
     if (!force && this._isInteractingInside(mount)) return;
 
+    const stageMeta = st.stage_effects || {};
+    const stageAvailable = Boolean(stageMeta.available);
+    const stageEnabled = Boolean(stageMeta.config && stageMeta.config.enabled);
+    const armedStageCode = stageMeta.stage_room_code || null;
+
     const roomsHtml = st.rooms.length
       ? `<div class="list">${st.rooms
           .map(
-            (r) => `
+            (r) => {
+              const isArmed = Boolean(armedStageCode && armedStageCode === r.code);
+              const stageBtnHtml = isArmed
+                ? `<button class="btn btn-primary" data-stage-room="" title="Disarm Stage Effects on this room">✨ Stage Active</button>`
+                : stageAvailable && stageEnabled
+                ? `<button class="btn" data-stage-room="${this._esc(r.code)}" title="Arm Stage Effects on this room and follow on TV">✨ Stage On</button>`
+                : `<button class="btn" disabled title="${!stageAvailable ? "Stage Effects disabled while External Access is enabled" : "Enable Built-In Stage Effects in the Stage tab first"}">✨ Stage Off</button>`;
+              return `
           <div class="item">
             <div style="display:flex;align-items:flex-start;gap:12px;">
               ${r.cover_url ? `<img src="${this._esc(r.cover_url)}" alt="" class="pack-thumb" />` : ""}
@@ -862,6 +906,7 @@ class QuizRoomsAdminPanel extends HTMLElement {
                   ${this._esc(r.status)}${r.paused ? " (PAUSED)" : ""} · R${r.current_round}/${r.total_rounds}
                 </span>
                 <span class="badge">${r.connected_count}/${r.player_count} online</span>
+                ${isArmed ? `<span class="badge badge-ok">✨ Stage Armed</span>` : ""}
                 ${r.unique_answers_only ? `<span class="badge badge-warn">No Repeats</span>` : ""}
                 ${
                   r.players && r.players.length
@@ -884,9 +929,11 @@ class QuizRoomsAdminPanel extends HTMLElement {
               ${r.status === "in_progress" ? `<button class="btn" data-act="next" data-code="${this._esc(r.code)}">Advance</button>` : ""}
               <button class="btn" data-qr-room="${this._esc(r.code)}">Show Join QR</button>
               <button class="btn" data-tv-follow="${this._esc(r.code)}">Follow on TV</button>
+              ${stageBtnHtml}
               <button class="btn btn-danger" data-act="close" data-code="${this._esc(r.code)}">Force Close</button>
             </div>
-          </div>`
+          </div>`;
+            }
           )
           .join("")}</div>`
       : `<p class="sub">No active game rooms right now.</p>`;
@@ -970,6 +1017,9 @@ class QuizRoomsAdminPanel extends HTMLElement {
     mount.querySelectorAll("[data-tv-follow]").forEach((btn) => {
       btn.addEventListener("click", () => this._setTVMode("follow", btn.dataset.tvFollow));
     });
+    mount.querySelectorAll("[data-stage-room]").forEach((btn) => {
+      btn.addEventListener("click", () => this._setStageRoom(btn.dataset.stageRoom || null, btn));
+    });
     mount.querySelector("#save-max-rooms-btn").addEventListener("click", () => {
       const val = mount.querySelector("#max-rooms-input").value;
       this._setMaxRooms(val);
@@ -994,9 +1044,13 @@ class QuizRoomsAdminPanel extends HTMLElement {
     const st = this._state || {};
     return st.stage_effects || {
       available: !st.allow_external_access,
+      stage_room_code: null,
       config: {
         enabled: false,
-        only_tv_followed_room: true,
+        allow_tv_overview_while_staged: true,
+        suspend_on_tv_overview: true,
+        auto_return_enabled: true,
+        auto_return_seconds: 30,
         light_entities: [],
         light_preset: "studio_showdown",
         reveal_green_rule: "any_correct",
@@ -1013,6 +1067,65 @@ class QuizRoomsAdminPanel extends HTMLElement {
       speakers: [],
       tts_engines: [],
     };
+  }
+
+  _renderStageActiveRoomPanel() {
+    const panel = this.shadowRoot && this.shadowRoot.getElementById("stage-active-room-panel");
+    if (!panel || !this._state) return;
+    if (this._isInteractingInside(panel)) return;
+
+    const stage = this._getStageData();
+    const rooms = Array.isArray(this._state.rooms) ? this._state.rooms : [];
+    const armedCode = stage.stage_room_code || null;
+    const armedRoom = armedCode ? rooms.find((r) => r.code === armedCode) : null;
+    const serverEnabled = Boolean(stage.config && stage.config.enabled);
+
+    const statusHtml = armedRoom
+      ? `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span class="badge badge-ok">✨ Armed</span>
+          <strong style="font-family:monospace;color:var(--accent);">${this._esc(armedRoom.code)}</strong>
+          <strong dir="auto">${this._esc(armedRoom.name)}</strong>
+          <span class="badge">${this._esc(armedRoom.status)} · R${armedRoom.current_round}/${armedRoom.total_rounds}</span>
+          <span class="badge">${armedRoom.connected_count}/${armedRoom.player_count} online</span>
+        </div>`
+      : `<div class="sub" style="margin:0;">
+          ${serverEnabled
+            ? "No room armed yet — Stage Effects only run on a specific room you select below (or via ✨ Stage On in Live Rooms)."
+            : "Save with <strong>Enable Built-In Stage Effects</strong> checked first, then select an active room to arm Stage Effects."}
+        </div>`;
+
+    const optionsHtml = rooms
+      .map((r) => `<option value="${this._esc(r.code)}" ${r.code === armedCode ? "selected" : ""}>${this._esc(r.code)} — ${this._esc(r.name)} (${r.player_count}p)</option>`)
+      .join("");
+
+    panel.innerHTML = `
+      <div class="row" style="margin-bottom:8px;">
+        <strong>Active Stage Room (Admin-Only Arming)</strong>
+        ${armedCode ? `<button type="button" id="stage-disarm-room-btn" class="btn btn-danger" style="padding:5px 10px;font-size:0.8rem;">Disarm Stage</button>` : ""}
+      </div>
+      ${statusHtml}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px;">
+        <select id="stage-room-select" class="input" style="flex:1;min-width:180px;" ${!rooms.length || !serverEnabled ? "disabled" : ""}>
+          <option value="">${rooms.length ? "Select an active room to arm…" : "No active rooms right now"}</option>
+          ${optionsHtml}
+        </select>
+        <button type="button" id="stage-arm-room-btn" class="btn btn-primary" ${!rooms.length || !serverEnabled ? "disabled" : ""}>✨ Arm &amp; Follow on TV</button>
+      </div>
+    `;
+
+    const armBtn = panel.querySelector("#stage-arm-room-btn");
+    if (armBtn) {
+      armBtn.addEventListener("click", () => {
+        const sel = panel.querySelector("#stage-room-select");
+        const code = sel ? sel.value : "";
+        if (!code) return this._setBanner("Select an active room to arm first.", true);
+        this._setStageRoom(code, armBtn);
+      });
+    }
+    const disarmBtn = panel.querySelector("#stage-disarm-room-btn");
+    if (disarmBtn) {
+      disarmBtn.addEventListener("click", () => this._setStageRoom(null, disarmBtn));
+    }
   }
 
   _renderStageLightsSelectedSummary(allLights, selectedLights) {
@@ -1168,6 +1281,7 @@ class QuizRoomsAdminPanel extends HTMLElement {
     if (!force && this._stageRendered) {
       const availChanged = this._lastStageAvailable !== Boolean(stage.available);
       if (!availChanged && (sig === this._lastStageSig || this._stageDirty || this._isInteractingInside(mount))) {
+        this._renderStageActiveRoomPanel();
         return;
       }
     }
@@ -1177,6 +1291,11 @@ class QuizRoomsAdminPanel extends HTMLElement {
 
     const draft = this._stageDraft || JSON.parse(JSON.stringify(stage.config));
     this._stageDraft = draft;
+    if (typeof draft.allow_tv_overview_while_staged !== "boolean") draft.allow_tv_overview_while_staged = true;
+    if (typeof draft.suspend_on_tv_overview !== "boolean") draft.suspend_on_tv_overview = true;
+    if (typeof draft.auto_return_enabled !== "boolean") draft.auto_return_enabled = true;
+    const autoReturnSec = Math.max(5, Math.min(300, Number(draft.auto_return_seconds || 30)));
+    draft.auto_return_seconds = autoReturnSec;
     if (typeof draft.speaker_language !== "string" || !draft.speaker_language) draft.speaker_language = "auto";
     if (typeof draft.speaker_read_qa !== "boolean") draft.speaker_read_qa = false;
     if (typeof draft.speaker_volume_enabled !== "boolean") draft.speaker_volume_enabled = false;
@@ -1195,20 +1314,43 @@ class QuizRoomsAdminPanel extends HTMLElement {
           For home security, native Home Assistant events (<code>quizrooms_phase_changed</code>, <code>quizrooms_finale</code>) and TV-synced light/speaker Stage Effects are automatically discarded whenever <strong>Allow External Access</strong> is turned on. Disable External Access in <strong>Settings → Devices &amp; Services → QuizRooms → Configure</strong> to use LAN-only Stage Effects.
         </div>`
       : `
-        <div class="row" style="margin-bottom:8px;">
+        <div class="row" style="margin-bottom:10px;">
           <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center;">
             <label class="check-lbl">
               <input id="stage-enabled-check" type="checkbox" ${draft.enabled ? "checked" : ""} />
               Enable Built-In Stage Effects
             </label>
-            <label class="check-lbl">
-              <input id="stage-tv-only-check" type="checkbox" ${draft.only_tv_followed_room ? "checked" : ""} />
-              Only trigger for the game currently followed on TV
-            </label>
           </div>
           <div style="display:flex;gap:8px;align-items:center;">
             <span id="stage-sync-badge" class="badge ${this._stageDirty ? "badge-warn" : "badge-ok"}">${this._stageDirty ? "Unsaved Changes" : "Synced"}</span>
             <button id="stage-refresh-btn" class="btn" style="padding:5px 10px;font-size:0.78rem;">Refresh Devices</button>
+          </div>
+        </div>
+
+        <div id="stage-active-room-panel" class="stage-box" style="margin-bottom:12px;"></div>
+
+        <div class="stage-box" style="margin-bottom:12px;">
+          <strong>TV Dashboard Behavior While a Room Is Staged</strong>
+          <label class="check-lbl">
+            <input id="stage-allow-overview-check" type="checkbox" ${draft.allow_tv_overview_while_staged ? "checked" : ""} />
+            Allow switching TV to Overview while a room is staged
+          </label>
+          <p class="sub" style="font-size:0.76rem;margin:0;">
+            When unchecked, the TV stays locked to the staged room (guests cannot leave Follow mode). Only the staged room can be followed from TV Overview while armed.
+          </p>
+          <div id="stage-overview-suboptions" style="display:${draft.allow_tv_overview_while_staged ? "flex" : "none"};flex-direction:column;gap:8px;margin-top:6px;padding-inline-start:18px;border-inline-start:2px solid var(--border);">
+            <label class="check-lbl">
+              <input id="stage-suspend-overview-check" type="checkbox" ${draft.suspend_on_tv_overview ? "checked" : ""} />
+              Suspend Stage Effects when TV switches to Overview
+            </label>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+              <label class="check-lbl">
+                <input id="stage-auto-return-check" type="checkbox" ${draft.auto_return_enabled ? "checked" : ""} />
+                Auto-return TV to Staged Room after
+              </label>
+              <input id="stage-auto-return-seconds" type="number" min="5" max="300" step="5" value="${autoReturnSec}" class="input" style="width:76px;" ${draft.auto_return_enabled ? "" : "disabled"} />
+              <span class="sub" style="font-size:0.8rem;">seconds (5–300)</span>
+            </div>
           </div>
         </div>
 
@@ -1358,6 +1500,7 @@ class QuizRoomsAdminPanel extends HTMLElement {
 
     if (!stage.available) return;
 
+    this._renderStageActiveRoomPanel();
     this._renderStageLightsList();
     this._updateVolumeUI(volPct, Boolean(draft.speaker_volume_enabled));
 
@@ -1367,7 +1510,27 @@ class QuizRoomsAdminPanel extends HTMLElement {
     };
 
     bind("stage-enabled-check", "change", (el) => { this._getOrInitStageDraft().enabled = el.checked; this._markStageDirty(); });
-    bind("stage-tv-only-check", "change", (el) => { this._getOrInitStageDraft().only_tv_followed_room = el.checked; this._markStageDirty(); });
+    bind("stage-allow-overview-check", "change", (el) => {
+      this._getOrInitStageDraft().allow_tv_overview_while_staged = el.checked;
+      const sub = mount.querySelector("#stage-overview-suboptions");
+      if (sub) sub.style.display = el.checked ? "flex" : "none";
+      this._markStageDirty();
+    });
+    bind("stage-suspend-overview-check", "change", (el) => {
+      this._getOrInitStageDraft().suspend_on_tv_overview = el.checked;
+      this._markStageDirty();
+    });
+    bind("stage-auto-return-check", "change", (el) => {
+      this._getOrInitStageDraft().auto_return_enabled = el.checked;
+      const secInput = mount.querySelector("#stage-auto-return-seconds");
+      if (secInput) secInput.disabled = !el.checked;
+      this._markStageDirty();
+    });
+    bind("stage-auto-return-seconds", "input", (el) => {
+      const n = Math.max(5, Math.min(300, parseInt(el.value, 10) || 30));
+      this._getOrInitStageDraft().auto_return_seconds = n;
+      this._markStageDirty();
+    });
     bind("stage-restore-check", "change", (el) => { this._getOrInitStageDraft().restore_lights_on_end = el.checked; this._markStageDirty(); });
     bind("stage-light-preset", "change", (el) => { this._getOrInitStageDraft().light_preset = el.value; this._markStageDirty(); });
     bind("stage-reveal-rule", "change", (el) => { this._getOrInitStageDraft().reveal_green_rule = el.value; this._markStageDirty(); });

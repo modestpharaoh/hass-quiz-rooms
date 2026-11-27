@@ -359,14 +359,15 @@ def test_tv_follow_scoping_light_snapshot_restore_and_dimmer_fallback(
     )
 
     async def _scenario() -> None:
-        # Room 1 is followed on TV; Room 2 is NOT followed on TV
+        # Admin arms Room 1 for Stage Effects (auto-follows on TV); Room 2 is NOT armed
         r1, r1_host_sess, r1_host_tok = coord.engine.create_room(
             host_session_token="h1", host_nickname="Alice", pack_ids=["general_knowledge_en"], round_count=5
         )
         r2, _r2_sess, r2_host_tok = coord.engine.create_room(
             host_session_token="h2", host_nickname="Bob", pack_ids=["general_knowledge_en"], round_count=5
         )
-        await coord.async_set_tv_mode(mode=TV_MODE_FOLLOW, room_code=r1.code, is_admin=True)
+        await coord.async_set_stage_room(r1.code)
+        assert coord.tv_state.mode == TV_MODE_FOLLOW and coord.tv_state.room_code == r1.code
 
         # Starting unfollowed Room 2 emits HA event (with is_tv_followed=False) but triggers ZERO lights/TTS
         await coord.async_start_game(r2.code, host_token=r2_host_tok)
@@ -480,6 +481,7 @@ def test_arabic_tts_sanitization_and_legacy_tts_service_fallback(
             pack_ids=["general_knowledge_ar"],
             round_count=5,
         )
+        await coord.async_set_stage_room(room.code)
         await coord.async_start_game(room.code, host_token=host_tok)
         room.questions = room.questions[:1]
         coord.engine.submit_answer(room.code, session_token=host_sess, answer=room.questions[0].answer, wager=5)
@@ -563,11 +565,11 @@ def test_admin_state_and_stage_api_discovery_persistence_and_tests(
         assert test_resp.status == 200
         assert any(c[0] == "tts" and c[1] == "speak" for c in hass.services.calls)
 
-        # Unfollowing TV room cleanly restores snapshotted lights
+        # Arming room then unfollowing to Overview cleanly restores snapshotted lights
         room, _, host_tok = coord.engine.create_room(
             host_session_token="h-unfollow", host_nickname="Host", pack_ids=["general_knowledge_en"], round_count=5
         )
-        await coord.async_set_tv_mode(mode=TV_MODE_FOLLOW, room_code=room.code, is_admin=True)
+        await coord.async_set_stage_room(room.code)
         await coord.async_start_game(room.code, host_token=host_tok)
         await asyncio.sleep(0.05)
         hass.services.calls.clear()
@@ -618,6 +620,7 @@ def test_speaker_predefined_volume_and_language_override_modes(
             pack_ids=["general_knowledge_en"],
             round_count=5,
         )
+        await coord.async_set_stage_room(room.code)
         await coord.async_start_game(room.code, host_token=host_tok)
         room.questions = room.questions[:1]
         coord.engine.submit_answer(room.code, session_token=host_sess, answer=room.questions[0].answer, wager=5)
@@ -657,6 +660,7 @@ def test_speaker_predefined_volume_and_language_override_modes(
             pack_ids=["general_knowledge_ar"],
             round_count=5,
         )
+        await coord.async_set_stage_room(room_ar.code)
         await coord.async_start_game(room_ar.code, host_token=ar_tok)
         room_ar.questions = room_ar.questions[:1]
         coord.engine.submit_answer(room_ar.code, session_token=ar_sess, answer=room_ar.questions[0].answer, wager=5)
@@ -840,3 +844,192 @@ def test_multilingual_tts_german_french_spanish_portuguese_and_piper_locales(
     # Verify auto-matching custom pack language (e.g. a German custom pack)
     auto_msg, auto_lang = build_phase_tts_message({**reveal_ev, "language": "de"}, SPEAKER_PRESET_WINNER_FINALE)
     assert auto_lang == "de" and "gewinnt" in auto_msg
+
+
+def test_explicit_admin_stage_room_tv_lock_suspend_and_auto_return(
+    tmp_path: Path, builtin_packs_dir: Path
+) -> None:
+    """Verify HACS security model: unarmed rooms never drive HA devices, staged room locks public TV follow/overview, suspend & auto-return work."""
+    from custom_components.quizrooms.coordinator import WSClient
+    from custom_components.quizrooms.stage_effects import StageEffectsConfig
+    from custom_components.quizrooms.views import (
+        QuizRoomsPublicTVModeView,
+        QuizRoomsWebSocketView,
+    )
+
+    class _FakePublicPostRequest(FakeRequest):
+        def __init__(self, payload: dict[str, Any]) -> None:
+            super().__init__(path="/quizrooms/api/public/tv_mode", remote="192.168.1.40")
+            self._raw = json.dumps(payload).encode("utf-8")
+
+        async def read(self) -> bytes:
+            return self._raw
+
+    class _MockWS:
+        def __init__(self) -> None:
+            self.sent: list[dict[str, Any]] = []
+
+        async def send_json(self, payload: dict[str, Any]) -> None:
+            self.sent.append(payload)
+
+    # Legacy config containing old only_tv_followed_room=False upgrades cleanly with defaults
+    legacy_cfg = StageEffectsConfig.from_dict({"enabled": True, "only_tv_followed_room": False})
+    assert legacy_cfg.allow_tv_overview_while_staged is True
+    assert legacy_cfg.suspend_on_tv_overview is True
+    assert legacy_cfg.auto_return_enabled is True
+    assert legacy_cfg.auto_return_seconds == 30
+
+    states = {
+        "light.living_rgb": _FakeState(
+            "light.living_rgb",
+            "on",
+            {"friendly_name": "Living RGB", "supported_color_modes": ["rgb"], "brightness": 180, "rgb_color": [255, 255, 255]},
+        ),
+        "media_player.living_speaker": _FakeState(
+            "media_player.living_speaker", "idle", {"friendly_name": "Living Speaker"}
+        ),
+        "tts.piper": _FakeState("tts.piper", "idle", {"friendly_name": "Piper"}),
+    }
+    hass = _FakeHass(states=states)
+    coord = _make_coordinator(
+        tmp_path,
+        builtin_packs_dir,
+        hass,
+        options={
+            CONF_ALLOW_EXTERNAL_ACCESS: False,
+            CONF_STAGE_EFFECTS: {
+                "enabled": True,
+                "allow_tv_overview_while_staged": True,
+                "suspend_on_tv_overview": True,
+                "auto_return_enabled": True,
+                "auto_return_seconds": 30,
+                "light_entities": ["light.living_rgb"],
+                "light_preset": LIGHT_PRESET_STUDIO,
+                "speaker_entity": "media_player.living_speaker",
+                "tts_entity": "tts.piper",
+                "speaker_preset": SPEAKER_PRESET_WINNER_FINALE,
+            },
+        },
+    )
+    coord.stage_auto_return_override_seconds = 0.08
+
+    async def _scenario() -> None:
+        pub_tv_view = QuizRoomsPublicTVModeView(coord)
+        admin_stage_view = QuizRoomsAdminStageView(coord)
+        ws_view = QuizRoomsWebSocketView(coord)
+
+        r_guest, guest_sess, guest_tok = coord.engine.create_room(
+            host_session_token="guest_h",
+            host_nickname="GuestHacker",
+            pack_ids=["general_knowledge_en"],
+            round_count=5,
+        )
+        r_admin, admin_sess, admin_tok = coord.engine.create_room(
+            host_session_token="admin_h",
+            host_nickname="FamilyHost",
+            pack_ids=["general_knowledge_en"],
+            round_count=5,
+        )
+
+        # 1. Even with Stage Effects globally enabled, NO room is armed yet:
+        #    unauthenticated LAN guest can follow public room on TV, but triggers ZERO HA device calls!
+        resp_pub_ok = await pub_tv_view.post(
+            _FakePublicPostRequest({"mode": "follow", "room_code": r_guest.code})
+        )
+        assert resp_pub_ok.status == 200
+        assert coord.tv_state.mode == TV_MODE_FOLLOW and coord.tv_state.room_code == r_guest.code
+        await coord.async_start_game(r_guest.code, host_token=guest_tok)
+        await asyncio.sleep(0.05)
+        assert hass.services.calls == []  # ZERO lights or TTS!
+
+        # 2. HA Admin arms r_admin via authenticated Admin API -> auto-follows r_admin on TV
+        resp_arm = await admin_stage_view.post(
+            _FakeAdminPostRequest({"action": "set_room", "room_code": r_admin.code})
+        )
+        assert resp_arm.status == 200
+        assert coord.stage_room_code == r_admin.code
+        assert coord.tv_state.mode == TV_MODE_FOLLOW and coord.tv_state.room_code == r_admin.code
+
+        # 3. While r_admin is staged, public HTTP & WS REFUSE switching TV to r_guest (403 / forbidden)
+        resp_hijack_http = await pub_tv_view.post(
+            _FakePublicPostRequest({"mode": "follow", "room_code": r_guest.code})
+        )
+        assert resp_hijack_http.status == 403
+        assert coord.tv_state.room_code == r_admin.code
+
+        ws_sock = _MockWS()
+        ws_client = WSClient(ws=ws_sock, role="tv", client_ip="192.168.1.40")
+        await ws_view._handle_message(
+            ws_client,
+            json.dumps({"type": "tv_set_mode", "mode": "follow", "room_code": r_guest.code}),
+        )
+        assert ws_sock.sent and ws_sock.sent[-1]["code"] == "forbidden"
+        assert coord.tv_state.room_code == r_admin.code
+
+        # 4. With allow_tv_overview_while_staged=True & suspend_on_tv_overview=True:
+        #    public overview succeeds -> suspends Stage Effects -> auto-returns to r_admin after delay!
+        resp_ov = await pub_tv_view.post(_FakePublicPostRequest({"mode": "overview"}))
+        assert resp_ov.status == 200
+        assert coord.tv_state.mode == TV_MODE_OVERVIEW
+        assert coord._stage_auto_return_task is not None
+
+        # Starting r_admin while suspended in Overview produces ZERO device calls
+        hass.services.calls.clear()
+        await coord.async_start_game(r_admin.code, host_token=admin_tok)
+        await asyncio.sleep(0.03)
+        assert hass.services.calls == []
+
+        # Wait for auto-return timer (0.08s) -> TV automatically returns to follow r_admin!
+        await asyncio.sleep(0.12)
+        assert coord.tv_state.mode == TV_MODE_FOLLOW and coord.tv_state.room_code == r_admin.code
+
+        # 5. Disable suspend_on_tv_overview & auto_return_enabled -> Overview stays in Overview AND r_admin still triggers Stage Effects
+        await coord.async_update_stage_config(
+            {
+                **coord.stage_director.config.to_dict(),
+                "suspend_on_tv_overview": False,
+                "auto_return_enabled": False,
+            }
+        )
+        resp_ov2 = await pub_tv_view.post(_FakePublicPostRequest({"mode": "overview"}))
+        assert resp_ov2.status == 200
+        await asyncio.sleep(0.12)
+        assert coord.tv_state.mode == TV_MODE_OVERVIEW  # did NOT auto-return
+        hass.services.calls.clear()
+        coord.engine.submit_answer(
+            r_admin.code, session_token=admin_sess, answer=r_admin.questions[0].answer, wager=5
+        )
+        await coord.async_next_step(r_admin.code, host_token=admin_tok)  # reveal
+        await asyncio.sleep(0.06)
+        assert len(hass.services.calls) > 0  # Stage Effects kept running while in Overview!
+
+        # 6. Disable allow_tv_overview_while_staged -> pulls TV back to r_admin & blocks public overview (403)
+        await coord.async_update_stage_config(
+            {
+                **coord.stage_director.config.to_dict(),
+                "allow_tv_overview_while_staged": False,
+            }
+        )
+        assert coord.tv_state.mode == TV_MODE_FOLLOW and coord.tv_state.room_code == r_admin.code
+        resp_ov_locked = await pub_tv_view.post(_FakePublicPostRequest({"mode": "overview"}))
+        assert resp_ov_locked.status == 403
+        ws_sock.sent.clear()
+        await ws_view._handle_message(ws_client, json.dumps({"type": "tv_set_mode", "mode": "overview"}))
+        assert ws_sock.sent and ws_sock.sent[-1]["code"] == "forbidden"
+        assert coord.tv_state.mode == TV_MODE_FOLLOW
+
+        # 7. Admin disarms Stage Room -> public follow of r_guest works again
+        resp_disarm = await admin_stage_view.post(
+            _FakeAdminPostRequest({"action": "set_room", "room_code": None})
+        )
+        assert resp_disarm.status == 200
+        assert coord.stage_room_code is None
+        resp_pub_again = await pub_tv_view.post(
+            _FakePublicPostRequest({"mode": "follow", "room_code": r_guest.code})
+        )
+        assert resp_pub_again.status == 200
+        assert coord.tv_state.room_code == r_guest.code
+
+        await coord.async_shutdown()
+
+    asyncio.run(_scenario())

@@ -376,7 +376,7 @@ class QuizRoomsPublicBootstrapView(_QuizRoomsBaseView):
                 "lobby": self.coordinator.engine.serialize_public_lobby(),
                 "packs": [p.to_summary() for p in self.coordinator.pack_registry.list_packs()],
                 "avatars": list_preset_catalog(self.coordinator.engine.get_taken_preset_avatars()),
-                "tv": self.coordinator.tv_state.to_dict(),
+                "tv": self.coordinator.serialize_tv_state(),
                 "room": (
                     self.coordinator.engine.serialize_room_state(followed_room, for_session_token=None)
                     if followed_room is not None
@@ -596,7 +596,7 @@ class QuizRoomsWebSocketView(_QuizRoomsBaseView):
                     "lobby": self.coordinator.engine.serialize_public_lobby(),
                     "packs": [p.to_summary() for p in self.coordinator.pack_registry.list_packs()],
                     "avatars": list_preset_catalog(self.coordinator.engine.get_taken_preset_avatars()),
-                    "tv": self.coordinator.tv_state.to_dict(),
+                    "tv": self.coordinator.serialize_tv_state(),
                     "room": (
                         self.coordinator.engine.serialize_room_state(followed_room, for_session_token=None)
                         if followed_room is not None
@@ -896,11 +896,12 @@ class QuizRoomsWebSocketView(_QuizRoomsBaseView):
                 return
 
             if msg_type == "tv_set_mode":
-                # TV dashboard on-screen click / remote switcher
+                # TV dashboard on-screen click / remote switcher (non-admin)
                 await self.coordinator.async_set_tv_mode(
                     mode=str(data.get("mode") or "overview"),
                     room_code=data.get("room_code"),
                     theme=data.get("theme"),
+                    is_admin=False,
                 )
                 return
 
@@ -1000,21 +1001,26 @@ class QuizRoomsAdminStateView(_QuizRoomsBaseView):
 
         audio_targets = discover_stage_speakers_and_tts(self.coordinator.hass)
         stage_available = self.coordinator.is_stage_events_allowed()
+        stage_room_code = self.coordinator.stage_room_code
+        admin_rooms = self.coordinator.engine.serialize_admin_rooms()
+        for r in admin_rooms:
+            r["stage_active"] = bool(stage_room_code and r.get("code") == stage_room_code)
         return web.json_response(
             {
                 "version": VERSION,
-                "rooms": self.coordinator.engine.serialize_admin_rooms(),
+                "rooms": admin_rooms,
                 "active_rooms": self.coordinator.engine.active_room_count,
                 "active_players": self.coordinator.engine.active_player_count,
                 "max_rooms": self.coordinator.engine.max_rooms,
                 "packs": [p.to_summary() for p in self.coordinator.pack_registry.list_packs()],
-                "tv": self.coordinator.tv_state.to_dict(),
+                "tv": self.coordinator.serialize_tv_state(),
                 "tv_targets": discover_supported_tv_players(self.coordinator.hass),
                 "lan_base_url": self.coordinator.resolve_lan_base_url(request),
                 "allow_external_access": self.coordinator.network_guard.allow_external_access,
                 "stage_effects": {
                     "available": stage_available,
                     "disabled_reason": None if stage_available else "external_access_enabled",
+                    "stage_room_code": stage_room_code,
                     "config": self.coordinator.stage_director.config.to_dict(),
                     "lights": discover_stage_lights(self.coordinator.hass),
                     "speakers": audio_targets["speakers"],
@@ -1369,6 +1375,25 @@ class QuizRoomsAdminStageView(_QuizRoomsBaseView):
 
         action = str(body.get("action") or "save").strip().lower()
         try:
+            if action == "set_room":
+                raw_code = body.get("room_code")
+                res = await self.coordinator.async_set_stage_room(
+                    str(raw_code).strip() if raw_code else None
+                )
+                armed = res["stage_room_code"]
+                return web.json_response(
+                    {
+                        "ok": True,
+                        "stage_room_code": armed,
+                        "tv": res["tv"],
+                        "message": (
+                            f"Stage Effects armed on room {armed} and TV set to follow."
+                            if armed
+                            else "Stage Effects disarmed."
+                        ),
+                    }
+                )
+
             if action == "test":
                 if not self.coordinator.is_stage_events_allowed():
                     raise StageEffectError(
