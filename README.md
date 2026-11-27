@@ -417,7 +417,9 @@ Isolated under the **🧸 Early Learner** filter in Create Room and Admin Panel,
 
 - **[Changelog](CHANGELOG.md)** — Release history and HACS-compatible release notes.
 - **[Architecture & Design](docs/ARCHITECTURE.md)** — Backend architecture, state machines (including Blind Final Bonus Round), WebSocket flows, security model, non-blocking async design, Stage Director, and Smart TV launcher diagrams.
-- **[Frontend UI & Design System](docs/FRONTEND_DESIGN.md)** — Mobile Player SPA, 16:9 Studio TV Dashboard (Full HD / webOS / Tizen / 4K), Tabbed Admin Sidebar Panel, theming, and RTL layout architecture.
+- **[Access Control, Weekly Schedule & Kids Screen-Time Governance](docs/ACCESS_CONTROL_AND_SCHEDULING.md)** — Master kill switch, per-day multi-window scheduling, HA `schedule.*` helper integration, daily playtime budgets, graceful closing policy, and `423 Locked`/WS enforcement matrix.
+- **[Home Assistant Entities, Actions & Automation Guide](docs/HOME_ASSISTANT_INTEGRATION.md)** — Zero-duplication entity philosophy, complete 36-entity / 8-action / 4-event reference, and ready-to-use YAML automation cookbook.
+- **[Frontend UI & Design System](docs/FRONTEND_DESIGN.md)** — Mobile Player SPA, 16:9 Studio TV Dashboard (Full HD / webOS / Tizen / 4K), 4-Tab Admin Sidebar Panel, Closed Screens, theming, and RTL layout architecture.
 - **[Custom Pack Authoring Guide](docs/PACK_AUTHORING.md)** — Complete `pack.json` schema, `.zip` media packaging, `open_ended` & `difficulty` examples, and security limits.
 - **[Third-Party Open-Source Licenses](docs/THIRD_PARTY_LICENSES.md)** — Attribution and full license notices for bundled open-source flags, maps, logos, and local WOFF fonts.
 

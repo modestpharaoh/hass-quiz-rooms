@@ -306,3 +306,14 @@ flowchart TD
 ### Native HA Events Emitted (LAN-Only Mode)
 - **`quizrooms_phase_changed`**: Emitted with `sub_event` in `round_start`, `final_countdown` (scheduled via `_warning_timers[code]` at `T-5s`), `round_reveal` (includes `round_result` with `any_correct`, `majority_correct`, `all_correct`, `none_correct`, `round_winner`, `round_top_scorers`, `overall_leader`), `paused`, `resumed`, and `play_again`.
 - **`quizrooms_finale`**: Emitted on transition to `phase == "finale"` with `winner`, `co_winners`, `is_tie`, `podium` (top 3), and `awards`.
+- **`quizrooms_availability_changed`**: Emitted when effective availability transitions (`open` / `closing_soon` / `grace_finishing` / `closed`).
+- **`quizrooms_closing_soon`**: Emitted once per closing cycle upon entering the configured warning window before schedule close or daily playtime cap.
+
+---
+
+## 10. Related Design Documents
+
+- **[Global Access Control, Weekly Schedule & Kids Screen-Time Governance](ACCESS_CONTROL_AND_SCHEDULING.md)** — Deep dive into `access_schedule.py`, evaluation precedence, `ConfigEntry.options` + HA `Store` persistence, precision boundary scheduling, `423 Locked`/WS enforcement matrix, and Closed Screen UX.
+- **[Home Assistant Native Entities, Actions & Automation Guide](HOME_ASSISTANT_INTEGRATION.md)** — Zero-duplication design philosophy, complete 36-entity / 8-action / 4-event reference, and YAML automation cookbook.
+- **[Frontend UI & Design System](FRONTEND_DESIGN.md)** — Mobile SPA, 16:9 Studio TV Dashboard, and 4-tab Admin Sidebar Panel architecture.
+- **[Pack Authoring & Importer Guide](PACK_AUTHORING.md)** — `pack.json` schema and hardened ZIP importer rules.

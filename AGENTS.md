@@ -8,7 +8,9 @@ Canonical repository instructions for AI coding agents (**Codex**, **Claude Code
 
 Read these docs before making architectural changes:
 - `docs/ARCHITECTURE.md` — Backend coordinator, game state machine (including `bonus_wager`), WebSocket flow, `NetworkGuard`, `StageDirector`, and Smart TV launcher.
-- `docs/FRONTEND_DESIGN.md` — Mobile SPA (`/play`), 16:9 TV Dashboard (`/tv`), Tabbed Admin Panel (`<quizrooms-admin-panel>`), theming, and RTL rules.
+- `docs/ACCESS_CONTROL_AND_SCHEDULING.md` — Global access switch, weekly multi-window schedule, HA `schedule.*` linkage, daily playtime budget (`Store`), graceful closing, and `423 Locked`/WS enforcement.
+- `docs/HOME_ASSISTANT_INTEGRATION.md` — Zero-duplication entity/action design, all 36 HA entities, 8 actions, 4 LAN-only events, and automation patterns.
+- `docs/FRONTEND_DESIGN.md` — Mobile SPA (`/play`), 16:9 TV Dashboard (`/tv`), 4-Tab Admin Panel (`<quizrooms-admin-panel>`), Closed Screens, theming, and RTL rules.
 - `docs/PACK_AUTHORING.md` — `pack.json` schema (`cover`, `open_ended`, `starts_with`, `difficulty`) and ZIP importer rules.
 - `docs/THIRD_PARTY_LICENSES.md` — Open-source licenses for bundled flags, map silhouettes, brand logos, and local WOFF fonts.
 
