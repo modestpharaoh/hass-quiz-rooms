@@ -893,17 +893,23 @@ class QuizRoomsAdminPanel extends HTMLElement {
         .filter-pill.active { background: var(--accent); color: var(--accent-ink); }
         .packs-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
         @media (min-width: 820px) {
-          .packs-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+          .packs-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
         }
-        .pack-card { padding: 14px; border-radius: 14px; background: var(--card2); border: 1px solid var(--border); display: flex; flex-direction: column; gap: 12px; transition: border-color 0.15s, box-shadow 0.15s; min-width: 0; }
+        .pack-card { padding: 14px; border-radius: 14px; background: var(--card2); border: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px; transition: border-color 0.15s, box-shadow 0.15s; min-width: 0; height: 100%; box-sizing: border-box; }
         .pack-card:hover { border-color: var(--accent); box-shadow: 0 4px 14px rgba(0,0,0,0.12); }
-        .pack-card.expanded { grid-column: 1 / -1; border-color: var(--accent); }
-        .pack-card-head { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
+        .pack-card.expanded { grid-column: 1 / -1; height: auto; border-color: var(--accent); }
+        .pack-card-head { display: flex; align-items: flex-start; gap: 12px; min-width: 0; flex: 1; }
         .pack-thumb-lg { width: 52px; height: 52px; border-radius: 12px; object-fit: cover; flex: none; border: 1px solid var(--border); background: var(--card); display: block; }
-        .pack-card-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
-        .pack-card-title-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-        .pack-card-title { font-size: 0.96rem; font-weight: 800; line-height: 1.25; overflow-wrap: anywhere; }
-        .pack-card-meta { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+        .pack-card-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+        .pack-card-title-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+        .pack-card-title { font-size: 0.96rem; font-weight: 800; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1 1 auto; min-width: 0; }
+        .pack-card.expanded .pack-card-title { white-space: normal; overflow: visible; }
+        .pack-card-badges { display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; overflow: hidden; min-height: 22px; }
+        .pack-card.expanded .pack-card-badges { flex-wrap: wrap; overflow: visible; }
+        .pack-card-meta { display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; overflow: hidden; min-height: 22px; }
+        .pack-card.expanded .pack-card-meta { flex-wrap: wrap; overflow: visible; }
+        .pack-badge-trunc { max-width: 148px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
+        .pack-card.expanded .pack-badge-trunc { max-width: none; }
         .pack-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding-top: 10px; border-top: 1px solid var(--border); margin-top: auto; }
         .pack-preview-drawer { padding: 12px; border-radius: 10px; background: var(--card); border: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }
         .preview-q-item { padding: 9px 11px; border-radius: 8px; background: var(--card2); border: 1px solid var(--border); display: flex; flex-direction: column; gap: 4px; font-size: 0.84rem; }
@@ -912,9 +918,10 @@ class QuizRoomsAdminPanel extends HTMLElement {
         .diff-easy { background: rgba(5,150,105,0.14); color: var(--ok); }
         .diff-medium { background: rgba(217,119,6,0.16); color: var(--warn); }
         .diff-hard { background: rgba(225,29,72,0.15); color: var(--err); }
-        .badge-age { background: rgba(217,119,6,0.16); color: var(--warn); border-color: rgba(217,119,6,0.45); }
+        .badge-age { background: rgba(217,119,6,0.16); color: var(--warn); border-color: rgba(217,119,6,0.45); flex: none; }
         .badge-cat { background: var(--card); color: var(--muted); border-color: var(--border); }
-        .pack-desc { font-size: 0.8rem; color: var(--muted); line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+        .pack-desc { font-size: 0.8rem; color: var(--muted); line-height: 1.35; height: 2.7em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+        .pack-card.expanded .pack-desc { height: auto; -webkit-line-clamp: unset; overflow: visible; }
         .pack-age-filter-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
         .pack-age-pill { padding: 4px 10px; border-radius: 999px; border: 1px solid rgba(217,119,6,0.45); background: var(--card2); color: var(--text); font-size: 0.75rem; font-weight: 800; cursor: pointer; }
         .pack-age-pill.active { background: var(--warn); color: #161002; border-color: transparent; }
@@ -2568,18 +2575,20 @@ class QuizRoomsAdminPanel extends HTMLElement {
               ${p.cover_url ? `<img src="${this._esc(p.cover_url)}" alt="" class="pack-thumb-lg" width="52" height="52" loading="lazy" decoding="async" />` : ""}
               <div class="pack-card-info">
                 <div class="pack-card-title-row">
-                  <strong class="pack-card-title" dir="auto">${this._esc(p.title)}</strong>
-                  <span class="badge ${p.is_builtin ? "badge-ok" : "badge-warn"}">${p.is_builtin ? "Built-in" : "Custom"}</span>
-                  ${p.audience === "kids" ? `<span class="badge" style="color:var(--accent);border-color:var(--accent);">🧸 Early Learner</span>` : ""}
-                  ${agePretty ? `<span class="badge badge-age">${p.rtl ? `أعمار ${this._esc(agePretty)}` : `Ages ${this._esc(agePretty)}`}</span>` : ""}
-                  ${p.open_ended ? `<span class="badge badge-warn">Open-Ended</span>` : ""}
+                  <strong class="pack-card-title" dir="auto" title="${this._esc(p.title)}">${this._esc(p.title)}</strong>
+                  <span class="badge ${p.is_builtin ? "badge-ok" : "badge-warn"}" style="flex:none;">${p.is_builtin ? "Built-in" : "Custom"}</span>
                 </div>
-                ${p.description ? `<div class="pack-desc" dir="auto">${this._esc(p.description)}</div>` : ""}
+                <div class="pack-desc" dir="auto" title="${this._esc(p.description || "")}">${this._esc(p.description || "")}</div>
+                <div class="pack-card-badges">
+                  ${p.audience === "kids" ? `<span class="badge" style="color:var(--accent);border-color:var(--accent);flex:none;">🧸 Early Learner</span>` : ""}
+                  ${agePretty ? `<span class="badge badge-age">${p.rtl ? `أعمار ${this._esc(agePretty)}` : `Ages ${this._esc(agePretty)}`}</span>` : ""}
+                  ${p.open_ended ? `<span class="badge badge-warn" style="flex:none;">Open-Ended</span>` : ""}
+                  ${catClean && catClean.toLowerCase() !== "general" ? `<span class="badge badge-cat pack-badge-trunc" dir="auto" title="${this._esc(catClean)}">${this._esc(catClean)}</span>` : ""}
+                  ${styleLbl ? `<span class="badge pack-badge-trunc" title="${this._esc(styleLbl)}">${this._esc(styleLbl)}</span>` : ""}
+                </div>
                 <div class="pack-card-meta">
-                  <span class="badge" style="font-family:ui-monospace,monospace;">${this._esc(p.pack_id)}</span>
-                  <span class="badge">${p.question_count} Qs · ${this._esc(p.language.toUpperCase())}${p.rtl ? " · RTL" : ""}${p.has_media ? " · Media" : ""}</span>
-                  ${catClean && catClean.toLowerCase() !== "general" ? `<span class="badge badge-cat" dir="auto">${this._esc(catClean)}</span>` : ""}
-                  ${styleLbl ? `<span class="badge">${this._esc(styleLbl)}</span>` : ""}
+                  <span class="badge pack-badge-trunc" style="font-family:ui-monospace,monospace;" title="${this._esc(p.pack_id)}">${this._esc(p.pack_id)}</span>
+                  <span class="badge" style="flex:none;">${p.question_count} Qs · ${this._esc(p.language.toUpperCase())}${p.rtl ? " · RTL" : ""}${p.has_media ? " · Media" : ""}</span>
                 </div>
               </div>
             </div>

@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.3.2] - 2026-11-28
+
+Admin Panel Packs tab uniform card height polish.
+
+### Improved
+- **Uniform Admin Pack Card Heights (`admin-panel.js`):** Stretched 2-column pack rows (`align-items: stretch`), standardized 1-line title truncation, fixed 2-line description rhythm, and truncated long category/ID pills (`.pack-badge-trunc` with full hover tooltips and full unwrapping when expanded in **Preview**) so all collapsed pack cards share a clean, uniform height.
+
+---
+
 ## [1.3.1] - 2026-11-28
 
 UI polish release — pack age-range & category tags across all surfaces, dynamic Early Learner age filters, and a wide responsive 2-column Create New Room pack picker.
