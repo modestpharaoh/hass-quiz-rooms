@@ -49,6 +49,30 @@ from .views import register_views
 
 _LOGGER = logging.getLogger(__name__)
 _SUPPORTS_RESPONSE = getattr(ha_core, "SupportsResponse", None)
+_VOL_INVALID = getattr(vol, "Invalid", ValueError)
+
+
+def _coerce_non_bool_int(val: Any) -> int:
+    """Coerce int, whole float (HA NumberSelector), or numeric str (HA SelectSelector), rejecting bool."""
+    if isinstance(val, bool):
+        raise _VOL_INVALID("Boolean value is not a valid integer.")
+    if isinstance(val, float):
+        if not val.is_integer():
+            raise _VOL_INVALID("Expected whole integer value.")
+        return int(val)
+    if isinstance(val, int):
+        return val
+    if isinstance(val, str):
+        try:
+            return int(val.strip())
+        except ValueError as err:
+            raise _VOL_INVALID("Expected integer value.") from err
+    raise _VOL_INVALID("Expected integer value.")
+
+
+def _vol_all(*validators: Any) -> Any:
+    all_fn = getattr(vol, "All", None)
+    return all_fn(*validators) if callable(all_fn) else validators
 
 SCHEMA_CONTROL_ROOM = vol.Schema(
     {
@@ -88,8 +112,8 @@ SCHEMA_CREATE_ROOM = vol.Schema(
         vol.Required("pack_ids"): vol.Any([str], str),
         vol.Optional("room_name"): str,
         vol.Optional("host_nickname", default="Home Assistant"): str,
-        vol.Optional("round_count"): int,
-        vol.Optional("timer_seconds"): vol.In(ALLOWED_TIMERS),
+        vol.Optional("round_count"): _coerce_non_bool_int,
+        vol.Optional("timer_seconds"): _vol_all(_coerce_non_bool_int, vol.In(ALLOWED_TIMERS)),
         vol.Optional("difficulty"): vol.In(ALLOWED_ROOM_DIFFICULTIES),
         vol.Optional("visibility"): vol.In(ALLOWED_VISIBILITIES),
         vol.Optional("kids_mode"): bool,
@@ -112,7 +136,7 @@ SCHEMA_SET_DAY_SCHEDULE = vol.Schema(
 SCHEMA_SET_ACCESS_OVERRIDE = vol.Schema(
     {
         vol.Required("mode"): vol.In(("open_for", "close_for", "clear")),
-        vol.Optional("duration_minutes"): int,
+        vol.Optional("duration_minutes"): _coerce_non_bool_int,
         vol.Optional("custom_message"): str,
     }
 )
@@ -310,7 +334,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         raw_packs = call.data["pack_ids"]
         pack_ids = [raw_packs] if isinstance(raw_packs, str) else list(raw_packs)
         host_sess = f"ha_svc_{secrets.token_hex(8)}"
+        raw_rounds = call.data.get("round_count")
+        raw_timer = call.data.get("timer_seconds")
         try:
+            round_count = _coerce_non_bool_int(raw_rounds) if raw_rounds is not None else None
+            timer_seconds = _coerce_non_bool_int(raw_timer) if raw_timer is not None else None
+            if timer_seconds is not None and timer_seconds not in ALLOWED_TIMERS:
+                raise HomeAssistantError(f"timer_seconds must be one of {ALLOWED_TIMERS}.")
             if not bool(call.data.get("bypass_schedule", False)):
                 coordinator.enforce_public_action(
                     "create_room",
@@ -322,8 +352,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 host_nickname=str(call.data.get("host_nickname") or "Home Assistant"),
                 room_name=call.data.get("room_name"),
                 pack_ids=pack_ids,
-                round_count=call.data.get("round_count"),
-                timer_seconds=call.data.get("timer_seconds"),
+                round_count=round_count,
+                timer_seconds=timer_seconds,
                 difficulty=call.data.get("difficulty"),
                 visibility=call.data.get("visibility"),
                 kids_mode=call.data.get("kids_mode"),
@@ -359,8 +389,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 "tv_url": tv_url,
                 "stage_armed": stage_armed,
             }
-        except (AccessDeniedError, EngineError, StageEffectError, TVLaunchError) as err:
-            raise HomeAssistantError(err.message) from err
+        except (AccessDeniedError, EngineError, StageEffectError, TVLaunchError, ValueError) as err:
+            msg = getattr(err, "message", None) or str(err)
+            raise HomeAssistantError(msg) from err
 
     async def handle_set_day_schedule(call: ServiceCall) -> None:
         try:
@@ -374,15 +405,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     async def handle_set_access_override(call: ServiceCall) -> None:
         mode = str(call.data["mode"]).strip().lower()
+        raw_dur = call.data.get("duration_minutes")
         try:
+            dur = _coerce_non_bool_int(raw_dur) if raw_dur is not None else None
             await coordinator.async_set_access_override(
                 mode=mode,
-                duration_minutes=call.data.get("duration_minutes"),
+                duration_minutes=dur,
                 custom_message=call.data.get("custom_message"),
                 add_bonus_budget=(mode == "open_for"),
             )
-        except AccessScheduleError as err:
-            raise HomeAssistantError(err.message) from err
+        except (AccessScheduleError, ValueError) as err:
+            msg = getattr(err, "message", None) or str(err)
+            raise HomeAssistantError(msg) from err
 
     sr_only = getattr(_SUPPORTS_RESPONSE, "ONLY", None)
     sr_optional = getattr(_SUPPORTS_RESPONSE, "OPTIONAL", None)

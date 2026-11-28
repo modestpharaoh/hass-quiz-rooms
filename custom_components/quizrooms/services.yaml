@@ -211,15 +211,15 @@ create_room:
         select:
           options:
             - label: Relaxed (No Timer)
-              value: 0
+              value: "0"
             - label: 20 seconds
-              value: 20
+              value: "20"
             - label: 30 seconds
-              value: 30
+              value: "30"
             - label: 45 seconds
-              value: 45
+              value: "45"
             - label: 60 seconds
-              value: 60
+              value: "60"
     difficulty:
       name: Difficulty
       description: Question difficulty filter.

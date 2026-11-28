@@ -433,8 +433,109 @@ def test_streamlined_services_create_query_control_cue_and_unload(tmp_path: Path
         with pytest.raises(HomeAssistantError):
             await hass.services.invoke(SERVICE_TRIGGER_STAGE_CUE, {"effect": "amber_countdown"})
 
-        # 6. Clean unload removes all 6 services
+        # 6. Clean unload removes all 8 services
         assert await async_unload_entry(hass, entry) is True
         assert [svc for dom, svc in hass.services.registered if dom == DOMAIN] == []
+
+    asyncio.run(run())
+
+
+def test_services_yaml_hassfest_schema_and_selector_coercion(tmp_path: Path) -> None:
+    """Validate services.yaml against Hassfest selector rules and verify UI string/float coercion."""
+    import yaml
+    from tests.conftest import REPO_ROOT
+
+    services_path = REPO_ROOT / "custom_components" / "quizrooms" / "services.yaml"
+    raw = yaml.safe_load(services_path.read_text(encoding="utf-8"))
+    assert isinstance(raw, dict)
+    expected_services = {
+        SERVICE_CONTROL_ROOM,
+        SERVICE_OPEN_TV_DASHBOARD,
+        SERVICE_TRIGGER_STAGE_CUE,
+        SERVICE_GET_ACTIVE_ROOMS,
+        SERVICE_GET_PACKS,
+        SERVICE_CREATE_ROOM,
+        SERVICE_SET_DAY_SCHEDULE,
+        SERVICE_SET_ACCESS_OVERRIDE,
+    }
+    assert set(raw.keys()) == expected_services
+
+    allowed_selectors = {"text", "select", "boolean", "number", "entity", "object"}
+    for svc_name, svc_def in raw.items():
+        assert isinstance(svc_def.get("name"), str) and svc_def["name"].strip(), svc_name
+        assert isinstance(svc_def.get("description"), str) and svc_def["description"].strip(), svc_name
+        fields = svc_def.get("fields")
+        assert isinstance(fields, dict) and fields, svc_name
+        for field_name, field_def in fields.items():
+            ctx = f"{svc_name}.fields.{field_name}"
+            assert isinstance(field_def.get("name"), str) and field_def["name"].strip(), ctx
+            assert isinstance(field_def.get("description"), str) and field_def["description"].strip(), ctx
+            selector = field_def.get("selector")
+            assert isinstance(selector, dict) and len(selector) == 1, ctx
+            sel_type, sel_cfg = next(iter(selector.items()))
+            assert sel_type in allowed_selectors, f"Unknown selector '{sel_type}' at {ctx}"
+            if sel_type == "select":
+                assert isinstance(sel_cfg, dict), ctx
+                options = sel_cfg.get("options")
+                assert isinstance(options, list) and options, ctx
+                for idx, opt in enumerate(options):
+                    if isinstance(opt, dict):
+                        assert isinstance(opt.get("label"), str) and opt["label"].strip(), f"{ctx}[{idx}].label"
+                        # Hassfest strictly requires SelectSelector option values to be str!
+                        assert isinstance(opt.get("value"), str), (
+                            f"Hassfest requires str at {ctx}.selector.select.options[{idx}].value, "
+                            f"got {type(opt.get('value')).__name__}: {opt.get('value')!r}"
+                        )
+                    else:
+                        assert isinstance(opt, str), f"{ctx}[{idx}]"
+
+    # Also verify runtime HA UI payload types: SelectSelector sends str ("30" / "0")
+    # and NumberSelector sends float (10.0 / 30.0)
+    hass = _FakeHass(tmp_path)
+    entry = _FakeEntry()
+
+    async def run() -> None:
+        await async_setup_entry(hass, entry)
+        coord = hass.data[DOMAIN]["coordinator"]
+
+        created = await hass.services.invoke(
+            SERVICE_CREATE_ROOM,
+            {
+                "pack_ids": ["general_knowledge_en"],
+                "round_count": 10.0,
+                "timer_seconds": "30",
+            },
+        )
+        room = coord.engine.get_room(created["room_code"])
+        assert room is not None
+        assert room.settings.round_count == 10
+        assert room.settings.timer_seconds == 30
+
+        created_untimed = await hass.services.invoke(
+            SERVICE_CREATE_ROOM,
+            {
+                "pack_ids": ["kids_animals_en"],
+                "kids_mode": True,
+                "round_count": 5.0,
+                "timer_seconds": "0",
+            },
+        )
+        kids_room = coord.engine.get_room(created_untimed["room_code"])
+        assert kids_room is not None
+        assert kids_room.settings.timer_seconds == 0
+
+        await hass.services.invoke(
+            SERVICE_SET_ACCESS_OVERRIDE,
+            {"mode": "open_for", "duration_minutes": 30.0},
+        )
+        assert coord.access_schedule.runtime.bonus_minutes_today == 30
+
+        with pytest.raises(HomeAssistantError):
+            await hass.services.invoke(
+                SERVICE_CREATE_ROOM,
+                {"pack_ids": ["general_knowledge_en"], "timer_seconds": True},
+            )
+
+        assert await async_unload_entry(hass, entry) is True
 
     asyncio.run(run())

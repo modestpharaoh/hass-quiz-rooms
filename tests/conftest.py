@@ -70,11 +70,14 @@ def _install_test_stubs() -> None:
 
     if "voluptuous" not in sys.modules:
         vol_mod = types.ModuleType("voluptuous")
+        vol_mod.Invalid = ValueError
         vol_mod.Schema = lambda s: s
         vol_mod.Required = lambda k, **kw: k
         vol_mod.Optional = lambda k, **kw: k
         vol_mod.In = lambda vals: vals
         vol_mod.Any = lambda *vals: vals
+        vol_mod.All = lambda *vals: vals
+        vol_mod.Coerce = lambda fn: fn
         sys.modules["voluptuous"] = vol_mod
 
     if "homeassistant" not in sys.modules:

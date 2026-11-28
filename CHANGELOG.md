@@ -28,7 +28,7 @@ Global Access Control & Weekly Parental Scheduling, Kids Daily Playtime Budget, 
 
 ### Security & Fixed
 - **Lockdown Enforcement, OptionsFlow Preservation & Lifecycle Hardening (`config_flow.py`, `coordinator.py`, `views.py`, `play.js`, `tv.js`):**
-  - Enforced server-side `423 Locked` / WS `quizrooms_closed` guards across public HTTP/WS routes (blocking `kids_only` bypasses via default alphabetical pack fallback, partial/string `pack_ids`, and `tv_set_mode` follow), preserved `CONF_ACCESS_SCHEDULE` across `QuizRoomsOptionsFlow` network saves, serialized schedule transitions via `asyncio.Lock`, and cleaned up all frontend intervals/timeouts on `pagehide` with BFCache `pageshow` recovery (`83` offline tests).
+  - Enforced server-side `423 Locked` / WS `quizrooms_closed` guards across public HTTP/WS routes (blocking `kids_only` bypasses via default alphabetical pack fallback, partial/string `pack_ids`, and `tv_set_mode` follow), preserved `CONF_ACCESS_SCHEDULE` across `QuizRoomsOptionsFlow` network saves, serialized schedule transitions via `asyncio.Lock`, and cleaned up all frontend intervals/timeouts on `pagehide` with BFCache `pageshow` recovery (`84` offline tests).
 
 ---
 
