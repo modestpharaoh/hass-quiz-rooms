@@ -30,6 +30,7 @@ class QuizRoomsAdminPanel extends HTMLElement {
     this._lightFilter = "";
     this._packSearch = "";
     this._packFilter = "all";
+    this._packAgeFilter = "all";
     this._expandedPackId = null;
     this._loadingPreviewId = null;
     this._packPreviewCache = {};
@@ -911,6 +912,12 @@ class QuizRoomsAdminPanel extends HTMLElement {
         .diff-easy { background: rgba(5,150,105,0.14); color: var(--ok); }
         .diff-medium { background: rgba(217,119,6,0.16); color: var(--warn); }
         .diff-hard { background: rgba(225,29,72,0.15); color: var(--err); }
+        .badge-age { background: rgba(217,119,6,0.16); color: var(--warn); border-color: rgba(217,119,6,0.45); }
+        .badge-cat { background: var(--card); color: var(--muted); border-color: var(--border); }
+        .pack-desc { font-size: 0.8rem; color: var(--muted); line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+        .pack-age-filter-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+        .pack-age-pill { padding: 4px 10px; border-radius: 999px; border: 1px solid rgba(217,119,6,0.45); background: var(--card2); color: var(--text); font-size: 0.75rem; font-weight: 800; cursor: pointer; }
+        .pack-age-pill.active { background: var(--warn); color: #161002; border-color: transparent; }
         @media (max-width: 680px) {
           #panel-root { padding: 14px; }
           .tabs-bar { gap: 4px; padding: 4px; }
@@ -1119,6 +1126,8 @@ class QuizRoomsAdminPanel extends HTMLElement {
                   ${this._esc(r.status)}${r.paused ? " (PAUSED)" : ""} · R${r.current_round}/${r.total_rounds}
                 </span>
                 <span class="badge">${r.connected_count}/${r.player_count} online</span>
+                ${r.kids_mode ? `<span class="badge" style="color:var(--accent);border-color:var(--accent);">🧸 Early Learner</span>` : ""}
+                ${Array.isArray(r.age_ranges) && r.age_ranges.length ? r.age_ranges.map((a) => `<span class="badge badge-age">Ages ${this._esc(String(a).replace(/-/g, "–"))}</span>`).join("") : ""}
                 ${isArmed ? `<span class="badge badge-ok">✨ Stage Armed</span>` : ""}
                 ${r.unique_answers_only ? `<span class="badge badge-warn">No Repeats</span>` : ""}
                 ${
@@ -2310,10 +2319,13 @@ class QuizRoomsAdminPanel extends HTMLElement {
         ${
           this._showDocs
             ? `<div style="margin-top:14px;">
-                <p class="sub"><strong>ZIP Layout:</strong> Put <code>pack.json</code> at the archive root (or inside one top-level folder) with an optional pack cover (<code>"cover": "media/cover.svg"</code>) and question images under <code>media/</code>. Set <code>"open_ended": true</code> for free-answer packs (like أتوبيس كومبليت) where <code>choices</code> are omitted and optional <code>"starts_with"</code> checks the starting letter.</p>
+                <p class="sub"><strong>ZIP Layout:</strong> Put <code>pack.json</code> at the archive root (or inside one top-level folder) with an optional pack cover (<code>"cover": "media/cover.svg"</code>) and question images under <code>media/</code>. Set <code>"audience": "kids"</code> &amp; <code>"age_range": "3-6"</code> for Early Learner packs, or <code>"open_ended": true</code> for free-answer packs (like أتوبيس كومبليت) where <code>choices</code> are omitted and optional <code>"starts_with"</code> checks the starting letter.</p>
                 <pre>{
   "pack_id": "custom_trivia",
   "title": "Family Movie Night",
+  "category": "Entertainment",
+  "audience": "general",
+  "age_range": null,
   "cover": "media/cover.png",
   "open_ended": false,
   "language": "en",
@@ -2340,7 +2352,7 @@ class QuizRoomsAdminPanel extends HTMLElement {
         <div class="pack-toolbar">
           <h2 style="margin:0;">Installed Trivia Packs (<span id="packs-visible-count">${allPacks.length}</span> / ${allPacks.length})</h2>
           <div class="pack-toolbar-controls">
-            <input id="packs-search-input" type="search" class="light-filter-input pack-toolbar-search" placeholder="Search packs by title, ID, or category…" value="${this._esc(this._packSearch)}" />
+            <input id="packs-search-input" type="search" class="light-filter-input pack-toolbar-search" placeholder="Search packs by title, ID, category, or age (e.g. 3-6)…" value="${this._esc(this._packSearch)}" />
             <div class="filter-pills" role="group" aria-label="Filter Packs">
               <button type="button" class="filter-pill ${this._packFilter === "all" ? "active" : ""}" data-pack-filter="all">All (${allPacks.length})</button>
               <button type="button" class="filter-pill ${this._packFilter === "builtin" ? "active" : ""}" data-pack-filter="builtin">Built-in (${builtinCount})</button>
@@ -2349,6 +2361,7 @@ class QuizRoomsAdminPanel extends HTMLElement {
             </div>
           </div>
         </div>
+        <div id="admin-packs-age-filter" class="pack-age-filter-row hidden" role="group" aria-label="Filter Early Learner packs by age range"></div>
         <div id="admin-packs-list-mount"></div>
       </section>
     `;
@@ -2374,12 +2387,23 @@ class QuizRoomsAdminPanel extends HTMLElement {
     mount.querySelectorAll("[data-pack-filter]").forEach((btn) => {
       btn.addEventListener("click", () => {
         this._packFilter = btn.dataset.packFilter;
+        if (this._packFilter !== "kids") this._packAgeFilter = "all";
         mount.querySelectorAll("[data-pack-filter]").forEach((b) => {
           b.classList.toggle("active", b.dataset.packFilter === this._packFilter);
         });
         this._renderInstalledPacksList();
       });
     });
+
+    const ageFilterEl = mount.querySelector("#admin-packs-age-filter");
+    if (ageFilterEl) {
+      ageFilterEl.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-admin-pack-age]");
+        if (!btn) return;
+        this._packAgeFilter = btn.dataset.adminPackAge || "all";
+        this._renderInstalledPacksList();
+      });
+    }
 
     const overwriteEl = mount.querySelector("#overwrite-check");
     overwriteEl.addEventListener("change", () => { this._overwrite = overwriteEl.checked; });
@@ -2408,16 +2432,57 @@ class QuizRoomsAdminPanel extends HTMLElement {
     const st = this._state;
     if (!listMount || !st) return;
 
+    const allPacks = st.packs || [];
+    const ageBar = this.shadowRoot && this.shadowRoot.getElementById("admin-packs-age-filter");
+    if (ageBar) {
+      if (this._packFilter === "kids") {
+        const ages = Array.from(
+          new Set(
+            allPacks
+              .filter((p) => p.audience === "kids" && p.age_range)
+              .map((p) => String(p.age_range).trim())
+          )
+        ).sort();
+        if (ages.length > 1) {
+          if (this._packAgeFilter !== "all" && !ages.includes(this._packAgeFilter)) {
+            this._packAgeFilter = "all";
+          }
+          ageBar.classList.remove("hidden");
+          ageBar.innerHTML =
+            `<span class="sub" style="font-weight:800;">Age Range:</span>` +
+            `<button type="button" class="pack-age-pill ${this._packAgeFilter === "all" ? "active" : ""}" data-admin-pack-age="all">All Ages</button>` +
+            ages
+              .map(
+                (a) =>
+                  `<button type="button" class="pack-age-pill ${this._packAgeFilter === a ? "active" : ""}" data-admin-pack-age="${this._esc(a)}">Ages ${this._esc(a.replace(/-/g, "–"))}</button>`
+              )
+              .join("");
+        } else {
+          ageBar.classList.add("hidden");
+          ageBar.innerHTML = "";
+        }
+      } else {
+        ageBar.classList.add("hidden");
+        ageBar.innerHTML = "";
+      }
+    }
+
     const term = (this._packSearch || "").trim().toLowerCase();
-    const filtered = (st.packs || []).filter((p) => {
+    const activeAge = this._packFilter === "kids" ? (this._packAgeFilter || "all") : "all";
+    const filtered = allPacks.filter((p) => {
       if (this._packFilter === "builtin" && !p.is_builtin) return false;
       if (this._packFilter === "custom" && p.is_builtin) return false;
-      if (this._packFilter === "kids" && p.audience !== "kids") return false;
+      if (this._packFilter === "kids") {
+        if (p.audience !== "kids") return false;
+        if (activeAge !== "all" && String(p.age_range || "").trim() !== activeAge) return false;
+      }
       if (!term) return true;
       return (
         String(p.title || "").toLowerCase().includes(term) ||
         String(p.pack_id || "").toLowerCase().includes(term) ||
         String(p.category || "").toLowerCase().includes(term) ||
+        String(p.age_range || "").toLowerCase().includes(term) ||
+        String(p.description || "").toLowerCase().includes(term) ||
         String(p.language || "").toLowerCase().includes(term)
       );
     });
@@ -2452,7 +2517,9 @@ class QuizRoomsAdminPanel extends HTMLElement {
                       <span class="diff-pill diff-medium">Medium: ${d.medium || 0}</span>
                       <span class="diff-pill diff-hard">Hard: ${d.hard || 0}</span>
                     </div>
-                    <span class="sub">Showing ${samples.length} of ${cached.total_questions || p.question_count} questions</span>
+                    <span class="sub">
+                      Showing ${samples.length} of ${cached.total_questions || p.question_count} questions${p.version ? ` · v${this._esc(p.version)}` : ""}${p.author ? ` · ${this._esc(p.author)}` : ""}
+                    </span>
                   </div>
                   ${samples
                     .map((q) => {
@@ -2486,6 +2553,15 @@ class QuizRoomsAdminPanel extends HTMLElement {
           }
         }
 
+        const choiceStyleLabels = {
+          image_grid: "🖼️ Picture Grid",
+          color_swatch: "🎨 Color Swatches",
+          large_glyph: "🔤 Big Glyphs",
+        };
+        const styleLbl = choiceStyleLabels[p.choice_style] || "";
+        const agePretty = p.age_range ? String(p.age_range).trim().replace(/-/g, "–") : "";
+        const catClean = String(p.category || "").trim();
+
         return `
           <div class="pack-card ${isExpanded ? "expanded" : ""}">
             <div class="pack-card-head">
@@ -2495,11 +2571,15 @@ class QuizRoomsAdminPanel extends HTMLElement {
                   <strong class="pack-card-title" dir="auto">${this._esc(p.title)}</strong>
                   <span class="badge ${p.is_builtin ? "badge-ok" : "badge-warn"}">${p.is_builtin ? "Built-in" : "Custom"}</span>
                   ${p.audience === "kids" ? `<span class="badge" style="color:var(--accent);border-color:var(--accent);">🧸 Early Learner</span>` : ""}
+                  ${agePretty ? `<span class="badge badge-age">${p.rtl ? `أعمار ${this._esc(agePretty)}` : `Ages ${this._esc(agePretty)}`}</span>` : ""}
                   ${p.open_ended ? `<span class="badge badge-warn">Open-Ended</span>` : ""}
                 </div>
+                ${p.description ? `<div class="pack-desc" dir="auto">${this._esc(p.description)}</div>` : ""}
                 <div class="pack-card-meta">
                   <span class="badge" style="font-family:ui-monospace,monospace;">${this._esc(p.pack_id)}</span>
                   <span class="badge">${p.question_count} Qs · ${this._esc(p.language.toUpperCase())}${p.rtl ? " · RTL" : ""}${p.has_media ? " · Media" : ""}</span>
+                  ${catClean && catClean.toLowerCase() !== "general" ? `<span class="badge badge-cat" dir="auto">${this._esc(catClean)}</span>` : ""}
+                  ${styleLbl ? `<span class="badge">${this._esc(styleLbl)}</span>` : ""}
                 </div>
               </div>
             </div>

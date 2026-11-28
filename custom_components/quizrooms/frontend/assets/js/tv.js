@@ -121,6 +121,15 @@
     return withCovers.length ? withCovers : list;
   }
 
+  function ageBadgeHtml(ageRange, rtl = false, compact = false) {
+    const clean = String(ageRange || "").trim();
+    if (!clean) return "";
+    const pretty = clean.replace(/-/g, "–");
+    const label = rtl ? `أعمار ${pretty}` : `Ages ${pretty}`;
+    const style = compact ? ` style="font-size:0.68rem;padding:2px 6px;"` : "";
+    return `<span class="badge badge-age"${style}>${esc(label)}</span>`;
+  }
+
   function buildAttractTilesHtml(packs, page) {
     const pageSize = 4;
     const totalPages = Math.max(1, Math.ceil(packs.length / pageSize));
@@ -134,14 +143,22 @@
           : p.open_ended
           ? (p.rtl ? "أتوبيس" : "Open")
           : String(p.language || "EN").toUpperCase();
+        const cat = String(p.category || "").trim();
+        const catHtml = cat && cat.toLowerCase() !== "general"
+          ? `<div style="font-size:0.74rem;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" dir="auto">${esc(cat)}</div>`
+          : "";
         return `
           <div class="tv-attract-tile animate-in" dir="${p.rtl ? "rtl" : "auto"}">
             ${p.cover_url ? `<div class="tv-attract-cover-wrap"><img src="${esc(p.cover_url)}" alt="${esc(p.title)}" class="tv-attract-cover" width="160" height="160" /></div>` : ""}
             <div class="tv-attract-body">
               <div class="tv-attract-title" dir="auto">${esc(p.title)}</div>
-              <div class="tv-attract-meta">
+              ${catHtml}
+              <div class="tv-attract-meta" style="flex-wrap:wrap;gap:4px;">
                 <span>${p.question_count || 0} Qs</span>
-                <span class="badge" style="font-size:0.7rem;padding:2px 7px;">${esc(lang)}</span>
+                <span style="display:inline-flex;gap:4px;align-items:center;flex-wrap:wrap;">
+                  ${ageBadgeHtml(p.age_range, p.rtl, true)}
+                  <span class="badge" style="font-size:0.7rem;padding:2px 7px;">${esc(lang)}</span>
+                </span>
               </div>
             </div>
           </div>`;
@@ -915,6 +932,7 @@
                     <span class="badge ${statusClass}">${esc(statusText)}</span>
                     <span class="badge">${r.player_count} Player${r.player_count === 1 ? "" : "s"}</span>
                     ${r.kids_mode ? `<span class="badge badge-lobby">🧸 Early Learner</span>` : ""}
+                    ${Array.isArray(r.age_ranges) && r.age_ranges.length ? r.age_ranges.map((a) => ageBadgeHtml(a, r.rtl, false)).join("") : ""}
                     ${diffBadgeHtml(r.difficulty)}
                     ${r.bonus_round ? `<span class="badge badge-accent">★ Bonus</span>` : ""}
                     ${r.unique_answers_only ? `<span class="badge badge-accent">No Repeats</span>` : ""}

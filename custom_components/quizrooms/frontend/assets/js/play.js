@@ -52,6 +52,7 @@
     showCreateModal: false,
     showAvatarModal: false,
     createPackFilter: "all",
+    createAgeFilter: "all",
     createPackSearch: "",
     createSelectedPacks: new Set(),
     packsLoaded: false,
@@ -95,6 +96,27 @@
     const cls = d === "easy" ? "badge-lobby" : d === "hard" ? "badge-paused" : "badge-live";
     const label = d.charAt(0).toUpperCase() + d.slice(1);
     return `<span class="badge ${cls}">${esc(prefix + label)}</span>`;
+  }
+
+  function ageBadgeHtml(ageRange, rtl = false, compact = false) {
+    const clean = String(ageRange || "").trim();
+    if (!clean) return "";
+    const pretty = clean.replace(/-/g, "–");
+    const label = rtl ? `أعمار ${pretty}` : `Ages ${pretty}`;
+    const style = compact ? ` style="font-size:0.68rem;padding:2px 7px;"` : "";
+    return `<span class="badge badge-age"${style}>${esc(label)}</span>`;
+  }
+
+  function ageBadgesListHtml(ageRanges, rtl = false) {
+    if (!Array.isArray(ageRanges) || !ageRanges.length) return "";
+    return ageRanges.map((a) => ageBadgeHtml(a, rtl, false)).join("");
+  }
+
+  function categoryBadgeHtml(category, compact = false) {
+    const clean = String(category || "").trim();
+    if (!clean || clean.toLowerCase() === "general") return "";
+    const style = compact ? ` style="font-size:0.68rem;padding:2px 7px;"` : "";
+    return `<span class="badge badge-cat"${style}>${esc(clean)}</span>`;
   }
 
   function esc(str) {
@@ -1079,6 +1101,7 @@
                   <span class="badge ${statusClass}">${esc(statusText)}</span>
                   <span class="badge">${r.player_count} player${r.player_count === 1 ? "" : "s"}</span>
                   ${r.kids_mode ? `<span class="badge badge-lobby">🧸 Early Learner</span>` : ""}
+                  ${ageBadgesListHtml(r.age_ranges, r.rtl)}
                   ${diffBadgeHtml(r.difficulty)}
                   ${r.unique_answers_only ? `<span class="badge badge-accent">Unique Answers</span>` : ""}
                 </div>
@@ -1347,6 +1370,7 @@
           <span class="pack-selected-chip animate-in" dir="${p.rtl ? "rtl" : "auto"}">
             ${p.cover_url ? `<img src="${esc(p.cover_url)}" alt="" width="18" height="18" decoding="async" />` : ""}
             <span class="pack-selected-chip-title" title="${esc(p.title)}">${esc(p.title)}</span>
+            ${p.age_range ? `<span class="badge badge-age" style="font-size:0.66rem;padding:1px 6px;">${esc(String(p.age_range).replace(/-/g, "–"))}</span>` : ""}
             <button type="button" class="pack-selected-chip-remove" data-unselect-pack="${esc(p.pack_id)}" aria-label="Remove ${esc(p.title)}">×</button>
           </span>`
           )
@@ -1360,10 +1384,13 @@
       if (!isLanguagePackFilter(filter)) return;
       clearTimeout(packSearchDebounceTimer);
 
-      // Keep Kids packs isolated from adult EN/AR random picks
+      // Keep Kids packs isolated from adult EN/AR random picks; honor active age sub-filter
+      const ageFilter = state.createAgeFilter || "all";
       const langPacks =
         filter === "kids"
-          ? state.packs.filter((p) => p.audience === "kids")
+          ? state.packs.filter(
+              (p) => p.audience === "kids" && (ageFilter === "all" || String(p.age_range || "").trim() === ageFilter)
+            )
           : state.packs.filter(
               (p) => String(p.language || "").toLowerCase() === filter && p.audience !== "kids"
             );
@@ -1457,11 +1484,51 @@
 
       const term = (state.createPackSearch || "").trim().toLowerCase();
       const filter = state.createPackFilter || "all";
+      const ageFilter = state.createAgeFilter || "all";
+
+      // Render dynamic age sub-filter pills when viewing Early Learner packs
+      const ageBarEl = document.getElementById("cr-age-filter-bar");
+      if (ageBarEl) {
+        if (filter === "kids") {
+          const availableAges = Array.from(
+            new Set(
+              state.packs
+                .filter((p) => p.audience === "kids" && p.age_range)
+                .map((p) => String(p.age_range).trim())
+            )
+          ).sort();
+          if (availableAges.length > 1) {
+            if (ageFilter !== "all" && !availableAges.includes(ageFilter)) {
+              state.createAgeFilter = "all";
+            }
+            const curAge = state.createAgeFilter || "all";
+            ageBarEl.classList.remove("hidden");
+            ageBarEl.innerHTML =
+              `<span style="font-size:0.74rem;font-weight:800;color:var(--text-muted);">Age:</span>` +
+              `<button type="button" class="pack-age-pill ${curAge === "all" ? "active" : ""}" data-cr-age="all">All Ages</button>` +
+              availableAges
+                .map(
+                  (a) =>
+                    `<button type="button" class="pack-age-pill ${curAge === a ? "active" : ""}" data-cr-age="${esc(a)}">Ages ${esc(a.replace(/-/g, "–"))}</button>`
+                )
+                .join("");
+          } else {
+            ageBarEl.classList.add("hidden");
+            ageBarEl.innerHTML = "";
+          }
+        } else {
+          ageBarEl.classList.add("hidden");
+          ageBarEl.innerHTML = "";
+        }
+      }
+
+      const activeAge = filter === "kids" ? (state.createAgeFilter || "all") : "all";
       const filtered = state.packs.filter((p) => {
         if (filter === "open_ended") {
           if (!p.open_ended) return false;
         } else if (filter === "kids") {
           if (p.audience !== "kids") return false;
+          if (activeAge !== "all" && String(p.age_range || "").trim() !== activeAge) return false;
         } else if (filter !== "all") {
           if (String(p.language || "").toLowerCase() !== filter || p.audience === "kids") return false;
         }
@@ -1469,7 +1536,9 @@
         return (
           String(p.title || "").toLowerCase().includes(term) ||
           String(p.pack_id || "").toLowerCase().includes(term) ||
-          String(p.category || "").toLowerCase().includes(term)
+          String(p.category || "").toLowerCase().includes(term) ||
+          String(p.age_range || "").toLowerCase().includes(term) ||
+          String(p.description || "").toLowerCase().includes(term)
         );
       });
 
@@ -1491,17 +1560,19 @@
         .map((p) => {
           const checked = state.createSelectedPacks.has(p.pack_id);
           return `
-        <label class="pack-check-item ${checked ? "is-selected" : ""}" dir="${p.rtl ? "rtl" : "auto"}">
+        <label class="pack-check-item ${checked ? "is-selected" : ""}" dir="${p.rtl ? "rtl" : "auto"}" title="${esc(p.description || "")}">
           <input type="checkbox" name="pack_id" value="${esc(p.pack_id)}" ${checked ? "checked" : ""} />
           ${p.cover_url ? `<img src="${esc(p.cover_url)}" alt="" class="pack-cover-thumb" width="40" height="40" loading="lazy" decoding="async" />` : ""}
           <div style="flex:1;min-width:0;text-align:start;">
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:800;">
+            <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;font-weight:800;line-height:1.25;">
               <span>${esc(p.title)}</span>
               ${p.audience === "kids" ? `<span class="badge badge-lobby" style="font-size:0.68rem;padding:2px 7px;">🧸 Early Learner</span>` : ""}
+              ${ageBadgeHtml(p.age_range, p.rtl, true)}
               ${p.open_ended ? `<span class="badge badge-live" style="font-size:0.68rem;padding:2px 7px;">Open-Ended</span>` : ""}
             </div>
-            <div style="font-size:0.78rem;color:var(--text-muted);">
-              ${p.question_count} Qs · ${esc(p.language.toUpperCase())}${p.has_media ? " · Visual" : ""}
+            <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:4px;font-size:0.76rem;color:var(--text-muted);">
+              <span>${p.question_count} Qs · ${esc(p.language.toUpperCase())}${p.has_media ? " · Visual" : ""}</span>
+              ${categoryBadgeHtml(p.category, true)}
             </div>
           </div>
         </label>`;
@@ -1514,6 +1585,7 @@
     function openCreateModal() {
       state.showCreateModal = true;
       state.createPackFilter = "all";
+      state.createAgeFilter = "all";
       state.createPackSearch = "";
       state.createSelectedPacks = new Set();
       const modalRoot = document.getElementById("modal-root");
@@ -1529,7 +1601,7 @@
 
       modalRoot.innerHTML = `
       <div class="modal-backdrop" id="create-backdrop">
-        <div class="studio-card modal-panel animate-in" role="dialog" aria-modal="true" aria-label="Create New Room">
+        <div class="studio-card modal-panel modal-panel-wide animate-in" role="dialog" aria-modal="true" aria-label="Create New Room">
           <div class="modal-header">
             <h2>Create New Room</h2>
             <button type="button" class="btn btn-secondary btn-sm" id="close-modal-btn">Close</button>
@@ -1546,7 +1618,7 @@
                 <span class="badge" id="cr-pack-count">0 selected · ${state.packs.length} available</span>
               </div>
               <div class="pack-filter-bar">
-                <input id="cr-pack-search" type="search" class="text-input" style="padding-block:8px;font-size:0.9rem;" placeholder="Search packs by title or category…" />
+                <input id="cr-pack-search" type="search" class="text-input" style="padding-block:8px;font-size:0.9rem;" placeholder="Search packs by title, category, or age (e.g. 3-6)…" />
                 <div class="pack-filter-pills" role="group" aria-label="Filter packs by language or mode">
                   <button type="button" class="pack-filter-pill active" data-cr-filter="all">All</button>
                   <button type="button" class="pack-filter-pill" data-cr-filter="en">EN</button>
@@ -1556,6 +1628,7 @@
                   <button type="button" class="pack-filter-pill" data-cr-filter="open_ended">Open-Ended</button>
                   <button type="button" id="cr-random-packs-btn" class="pack-random-btn hidden">🎲 Random Packs</button>
                 </div>
+                <div id="cr-age-filter-bar" class="pack-age-filter-row hidden" role="group" aria-label="Filter Early Learner packs by age range"></div>
               </div>
               <div id="cr-selected-summary" class="pack-selected-summary hidden" aria-live="polite"></div>
               <div id="cr-pack-list" class="pack-checklist"></div>
@@ -1770,6 +1843,7 @@
         btn.addEventListener("click", () => {
           clearTimeout(packSearchDebounceTimer);
           state.createPackFilter = btn.dataset.crFilter;
+          if (state.createPackFilter !== "kids") state.createAgeFilter = "all";
           modalRoot.querySelectorAll("[data-cr-filter]").forEach((b) => {
             b.classList.toggle("active", b.dataset.crFilter === state.createPackFilter);
           });
@@ -1777,6 +1851,16 @@
           renderModalPackList({ syncFromDom: false });
         });
       });
+
+      const ageFilterBar = document.getElementById("cr-age-filter-bar");
+      if (ageFilterBar) {
+        ageFilterBar.addEventListener("click", (e) => {
+          const btn = e.target.closest("[data-cr-age]");
+          if (!btn) return;
+          state.createAgeFilter = btn.dataset.crAge || "all";
+          renderModalPackList({ syncFromDom: false });
+        });
+      }
 
       const randomPacksBtn = document.getElementById("cr-random-packs-btn");
       if (randomPacksBtn) {
@@ -2066,6 +2150,7 @@
             </div>
             <div style="display:flex;flex-wrap:wrap;gap:8px;margin-block-end:14px;">
               ${room.settings.kids_mode ? `<span class="badge badge-lobby">🧸 Early Learner Mode</span>` : ""}
+              ${ageBadgesListHtml(room.settings.age_ranges, room.rtl)}
               <span class="badge">${room.settings.round_count} Rounds</span>
               <span class="badge">${room.settings.timer_seconds > 0 ? `${room.settings.timer_seconds}s Timer` : "Relaxed (No Timer)"}</span>
               ${room.settings.kids_mode

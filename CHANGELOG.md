@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.3.1] - 2026-11-28
+
+UI polish release — pack age-range & category tags across all surfaces, dynamic Early Learner age filters, and a wide responsive 2-column Create New Room pack picker.
+
+### Added & Improved
+- **Pack Age-Range, Category, Choice-Style & Description Tags (`play.js`, `tv.js`, `admin-panel.js`, `engine.py`, `theme.css`, `play.css`):**
+  - Displays localized **`Ages 3–6` / `أعمار 3–6`** amber pills, **`category`** tags, and **`description`** tooltips/subtitles on pack cards in **Create New Room** (`/quizrooms/play`), **Admin Panel → Packs & Import** (plus `choice_style` badges like `🖼️ Picture Grid` / `🎨 Color Swatches` / `🔤 Big Glyphs` and pack `version`/`author` in the Preview drawer), and the **TV Dashboard Idle Attract Gallery** (`/quizrooms/tv`).
+  - Added `age_ranges` to serialized room payloads (`serialize_public_lobby`, `serialize_admin_rooms`, `serialize_room_state`) so **Open Lobby cards**, **Room Lobby headers**, **TV Overview room cards**, and **Admin Live Room cards** display age tags on active Early Learner rooms.
+  - Added **dynamic Age Range sub-filter pills** (`All Ages`, `Ages 3–6`, `Ages 4–7`, `Ages 5–8`, plus any custom pack age ranges) whenever the **`🧸 Early Learner`** filter is selected in both Create Room (also respected by **🎲 Random Early Learner Packs**) and Admin Panel Packs, and added `age_range` + `description` to live pack search.
+- **Wide 2-Column Create New Room Overlay (`play.css`, `play.js`):** Expanded Create New Room modal on wide screens (`>= 760px`, `max-width: 860px`) with a responsive **2-column pack checklist grid** (`>= 680px`) and taller scroll area while preserving compact single-column layout on mobile phones.
+
+---
+
 ## [1.3.0] - 2026-11-27
 
 Global Access Control, Per-Day Weekly Schedule, Kids Screen-Time Governance, Bilingual Closed Screens, and 18 new Home Assistant entities + 2 actions.
