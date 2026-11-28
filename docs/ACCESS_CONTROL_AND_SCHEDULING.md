@@ -1,6 +1,6 @@
 # QuizRooms — Global Access Control, Weekly Schedule & Kids Screen-Time Governance
 
-This document describes the architecture, state machine, persistence model, enforcement matrix, and UI behavior of QuizRooms' **Access Control & Parental Scheduling** subsystem (`custom_components/quizrooms/access_schedule.py`, introduced in **`v1.3.0`**).
+This document describes the architecture, state machine, persistence model, enforcement matrix, and UI behavior of QuizRooms' **Access Control & Parental Scheduling** subsystem (`custom_components/quizrooms/access_schedule.py`, introduced in **`v1.5.0`**).
 
 ---
 

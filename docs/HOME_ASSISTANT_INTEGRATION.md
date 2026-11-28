@@ -1,6 +1,6 @@
 # QuizRooms — Home Assistant Native Entities, Actions & Automation Guide
 
-This document is the canonical design and reference guide for QuizRooms' **Home Assistant integration surface** (**36 native entities** across 6 platforms, **8 streamlined actions**, and **4 LAN-only Event Bus events**, as of **`v1.3.0`**).
+This document is the canonical design and reference guide for QuizRooms' **Home Assistant integration surface** (**36 native entities** across 6 platforms, **8 streamlined actions**, and **4 LAN-only Event Bus events**, as of **`v1.5.0`**).
 
 ---
 
@@ -15,7 +15,7 @@ Every Home Assistant capability in QuizRooms has **one canonical home** to avoid
    - Works natively with Home Assistant Dashboards, Scenes, Automations, and Assist voice control.
 2. **Parameterized Commands & Structured Queries → Minimal Custom Actions**
    - Only operations that genuinely require structured arguments or return a `response_variable` (`SupportsResponse.ONLY` / `OPTIONAL`) exist as `quizrooms.*` actions.
-   - Legacy single-purpose duplicate services (`tv_set_mode`, `pause_room`, `close_room`, `reload_packs`) were consolidated into native entities and unified actions in `v1.2.0`.
+   - Legacy single-purpose duplicate services (`tv_set_mode`, `pause_room`, `close_room`, `reload_packs`) were consolidated into native entities and unified actions in `v1.5.0`.
 3. **Reactive Lifecycle Signals → LAN-Only HA Event Bus**
    - All 4 events (`quizrooms_phase_changed`, `quizrooms_finale`, `quizrooms_availability_changed`, `quizrooms_closing_soon`) are strictly gated behind `coordinator.is_stage_events_allowed()` (`allow_external_access == False`) so internet visitors can never trigger home automations.
 
