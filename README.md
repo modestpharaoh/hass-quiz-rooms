@@ -23,7 +23,7 @@ If **QuizRooms** brings fun to your family game nights, living room TV, or Home 
 
 ## Screenshots
 
-The same local UI your household actually uses: a phone in hand, a 16:9 TV on the wall, and the Home Assistant sidebar.
+The same local UI your household actually uses: a phone in hand, a 16:9 TV on the wall, and the Home Assistant sidebar. Captured from the shipped Play, TV, and Admin frontends.
 
 <p align="center">
   <img src="docs/screenshots/tv-studio.png" alt="QuizRooms TV Studio following a live flag round, with answer tiles, a leaderboard, player lock-in status, and a join QR code" width="920" />
@@ -33,54 +33,69 @@ The same local UI your household actually uses: a phone in hand, a 16:9 TV on th
 <table>
   <tr>
     <td width="50%" align="center" valign="top">
-      <img src="docs/screenshots/tv-idle.png" alt="QuizRooms TV idle screen with a scannable join QR code and a gallery of featured trivia pack covers" width="100%" />
-      <br /><sub><strong>Idle screen</strong> — scan to host, with featured packs ready offline</sub>
+      <img src="docs/screenshots/tv-idle.png" alt="QuizRooms TV idle screen with a join QR code and featured pack covers, including Early Learner packs" width="100%" />
+      <br /><sub><strong>Idle screen</strong> — scan to host, with party and Early Learner packs ready offline</sub>
     </td>
     <td width="50%" align="center" valign="top">
-      <img src="docs/screenshots/tv-finale.png" alt="QuizRooms TV finale podium with confetti, top-three scores, superlative awards, and the room leaderboard" width="100%" />
-      <br /><sub><strong>Finale</strong> — podium, awards, and the room QR still on screen</sub>
+      <img src="docs/screenshots/tv-kids.png" alt="QuizRooms TV Studio in Early Learner mode showing three animal picture tiles and star scores" width="100%" />
+      <br /><sub><strong>Early Learner on TV</strong> — picture tiles, relaxed pace, and star scores</sub>
     </td>
   </tr>
 </table>
 
-<p align="center"><strong>Play</strong> — open lobby, confidence wager, and room setup on a phone</p>
+<p align="center">
+  <img src="docs/screenshots/tv-finale.png" alt="QuizRooms TV finale podium with confetti, top-three scores, superlative awards, and the room leaderboard" width="920" />
+</p>
+<p align="center"><sub><strong>Finale</strong> — podium, awards, and the room QR still on screen</sub></p>
+
+<p align="center"><strong>Play</strong> — lobby, confidence wager, and one-tap Early Learner on a phone</p>
 
 <table>
   <tr>
     <td width="33%" align="center" valign="top">
-      <img src="docs/screenshots/play-lobby.png" alt="QuizRooms phone lobby with a nickname, avatar, and open public rooms in English and Arabic" width="100%" />
-      <br /><sub><strong>Open lobby</strong> — profile, public rooms, English and Arabic</sub>
+      <img src="docs/screenshots/play-lobby.png" alt="QuizRooms phone lobby with a nickname, avatar, and public rooms in English, Arabic, and Early Learner mode" width="100%" />
+      <br /><sub><strong>Open lobby</strong> — public rooms in English, Arabic, and Early Learner</sub>
     </td>
     <td width="33%" align="center" valign="top">
       <img src="docs/screenshots/play-question.png" alt="QuizRooms phone question with a flag, multiple-choice answers, confidence wager chips, and a lock-in button" width="100%" />
       <br /><sub><strong>Lock in</strong> — pick an answer and wager the points you still have</sub>
     </td>
     <td width="33%" align="center" valign="top">
-      <img src="docs/screenshots/play-create.png" alt="QuizRooms create-room sheet with pack search, selected packs, rounds, timer, difficulty, and a final bonus question" width="100%" />
-      <br /><sub><strong>Create a room</strong> — search packs, set the rules, add a bonus round</sub>
+      <img src="docs/screenshots/play-kids.png" alt="QuizRooms Early Learner phone question with large animal picture tiles, a Listen button, and star score" width="100%" />
+      <br /><sub><strong>Early Learner</strong> — one tap, no timer, stars instead of wagers</sub>
     </td>
   </tr>
 </table>
+
+<p align="center">
+  <img src="docs/screenshots/play-create.png" alt="QuizRooms create-room sheet filtered to Early Learner packs, with ages, Try Again, and a relaxed timer" width="720" />
+</p>
+<p align="center"><sub><strong>Create a room</strong> — filter to Early Learner, pick ages, and turn on Try Again</sub></p>
 
 <p align="center"><strong>Admin</strong> — Home Assistant sidebar panel</p>
 
 <p align="center">
-  <img src="docs/screenshots/admin-live.png" alt="QuizRooms admin Live Rooms and TV tab with active rooms, player scores, and smart TV launch buttons" width="780" />
+  <img src="docs/screenshots/admin-live.png" alt="QuizRooms admin Live Rooms and TV tab with party and Early Learner rooms, stage arming, and smart TV launch buttons" width="780" />
 </p>
-<p align="center"><sub><strong>Live Rooms &amp; TV</strong> — rooms, join QR, follow mode, and one-click launch on LG webOS and Samsung TVs</sub></p>
+<p align="center"><sub><strong>Live Rooms &amp; TV</strong> — stage arming, join QR, follow mode, and one-click launch on LG webOS and Samsung TVs</sub></p>
 
 <table>
   <tr>
     <td width="50%" align="center" valign="top">
-      <img src="docs/screenshots/admin-stage.png" alt="QuizRooms admin Stage Effects tab with selected RGB lights, a studio preset, and a multilingual speaker announcer" width="100%" />
-      <br /><sub><strong>Stage Effects</strong> — living-room lights and a local TTS announcer, LAN only</sub>
+      <img src="docs/screenshots/admin-stage.png" alt="QuizRooms admin Stage Effects tab with an armed room, selected RGB lights, and a multilingual speaker announcer" width="100%" />
+      <br /><sub><strong>Stage Effects</strong> — arm one room, then drive lights and a local TTS announcer</sub>
     </td>
     <td width="50%" align="center" valign="top">
-      <img src="docs/screenshots/admin-packs.png" alt="QuizRooms admin Packs and Import tab with a drag-and-drop importer and installed trivia packs" width="100%" />
-      <br /><sub><strong>Packs &amp; Import</strong> — built-in library plus drag-and-drop custom packs</sub>
+      <img src="docs/screenshots/admin-schedule.png" alt="QuizRooms admin Access and Schedule tab with closing-soon status, daily playtime, and a weekly open-hours grid" width="100%" />
+      <br /><sub><strong>Access &amp; Schedule</strong> — open hours, daily playtime, and a kids-only lockdown</sub>
     </td>
   </tr>
 </table>
+
+<p align="center">
+  <img src="docs/screenshots/admin-packs.png" alt="QuizRooms admin Packs and Import tab with a drag-and-drop importer and built-in, custom, and Early Learner packs" width="780" />
+</p>
+<p align="center"><sub><strong>Packs &amp; Import</strong> — built-in library, Early Learner packs, and drag-and-drop custom packs</sub></p>
 
 ---
 
@@ -98,7 +113,7 @@ The same local UI your household actually uses: a phone in hand, a 16:9 TV on th
 - **Open-Ended Party Games & No Repeated Answers:** Supports `open_ended: true` packs (**أتوبيس كومبليت** & **Autobus Complete**) with automatic starting-letter checking (`starts_with`) and a host toggle to reject duplicate answers across players in the same round or reused from earlier rounds (including Arabic spelling/diacritic/article normalization).
 - **Mobile Guest SPA (`/quizrooms/play`):**
   - Sticky bottom Lock-In bar for one-handed phone play (`env(safe-area-inset-bottom)`), optional haptic vibration (`navigator.vibrate`) paired with Web Audio SFX, smart wager risk hints (`Risking +7 / −7` or `+7 / 0`), tiered wager grouping for `N >= 15`, tap-again fast confirm, non-destructive Reconnecting banner preserving typed drafts, and confirmation-protected room closing.
-  - Fast **Create Room** pack picker with search, language/mode filters (`All`, `EN`, `AR`, `Open-Ended`), per-language **🎲 Random Packs** picker, and a live Selected Packs chip strip.
+  - Fast **Create Room** pack picker with search, language/mode filters (`All`, `EN`, `AR`, `🧸 Early Learner`, `Open-Ended`), age-range pills, per-language **🎲 Random Packs** picker, and a live Selected Packs chip strip.
 - **Globally Unique Player Avatars:** Choose from 20 studio SVG characters reserved uniquely across all active rooms or upload a client-cropped custom profile photo.
 - **16:9 TV Studio Dashboard (`/quizrooms/tv`) & Smart TV Launcher:**
   - Viewport-fit (`100vh`) layout tuned for 720p-CSS Smart TV browsers (LG webOS, Samsung Tizen), Full HD (1080p), and 4K displays, with Overview & Follow modes and one-click launch from the Admin Panel to connected LG webOS, Android TV / Google TV, and Samsung Smart TVs.
@@ -106,7 +121,7 @@ The same local UI your household actually uses: a phone in hand, a 16:9 TV on th
 - **Home Assistant Event Bus & TV-Synced Smart-Home Stage Effects (LAN-Only):**
   - Emits native `quizrooms_phase_changed` (including a `T-5s` final countdown hook) and `quizrooms_finale` events for custom automations.
   - Built-in zero-YAML **Stage Director** in the Admin Panel syncs living-room RGB/dimmer lights (Teal → Amber 5s pulse → Green/Red reveal flash → Trophy Gold + automatic pre-game light restore) and a local multilingual TTS speaker announcer (**Auto**, **EN**, **AR**, **DE**, **FR**, **ES**, **PT** + independent Q&A Speech + optional predefined volume) **strictly for a specific active room explicitly armed by a Home Assistant admin** (`✨ Stage On` in Live Rooms or **Active Stage Room** in Stage tab, with configurable TV Overview lock/suspend and `30s` auto-return) — so unauthenticated guests can never drive household devices on their own, and everything is automatically locked and discarded whenever External Access is enabled.
-- **Tabbed Admin Sidebar Panel & Hot Pack Importer:** Pinned KPI strip + 3 clean tabs (**Live Rooms & TV**, **Stage Effects**, **Packs & Import**), inline **Show Join QR** popovers on active rooms, Stage Effects dirty-state guard + Discard/Reset + Selected Lights chip summary, drag-and-drop `.json`/`.zip` pack importer (Zip Slip & Zip Bomb protected), and Installed Packs search, filter (`All / Built-in / Custom`), and expandable **Preview Questions** drawer.
+- **Tabbed Admin Sidebar Panel & Hot Pack Importer:** Pinned KPI strip + 4 tabs (**Live Rooms & TV**, **Stage Effects**, **Access & Schedule**, **Packs & Import**), header version badge and global Open/Closed master switch, inline **Show Join QR** popovers on active rooms, Stage Effects dirty-state guard + Discard/Reset + Selected Lights chip summary, drag-and-drop `.json`/`.zip` pack importer (Zip Slip & Zip Bomb protected), and Installed Packs search, filter (`All / Built-in / Custom / Early Learner`), and expandable **Preview Questions** drawer.
 - **Light / Dark / Auto Themes:** Zero-flash theme switcher with neutral charcoal dark-grey studio dark mode and white-framed scannable QR codes.
 
 ---
