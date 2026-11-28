@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.3.3] - 2026-11-28
+
+Security, lockdown-preservation, and lifecycle timer hardening release.
+
+### Fixed & Hardened
+- **OptionsFlow Lockdown & Schedule Preservation (`config_flow.py`, `coordinator.py`):** Fixed `QuizRoomsOptionsFlow` overwriting `entry.options` without preserving `CONF_ACCESS_SCHEDULE`, ensuring saving network settings in **Settings → Devices & Services → QuizRooms → Configure** never resets `switch.quizrooms_enabled` lockdowns, weekly schedules, or daily playtime limits. Added re-entrancy guards and serialized `async_enforce_availability_transition` with an `asyncio.Lock`.
+- **`kids_only` Lockdown Bypass Defenses (`coordinator.py`, `views.py`):** Hardened server-side `enforce_public_action` and public HTTP/WS views to block `kids_only` lockdown bypasses via omitted/empty `pack_ids` (when the default alphabetical pack is an Early Learner pack), partial or string `pack_ids` in `update_settings`, and public `tv_set_mode` / bootstrap attempts to follow `kids_mode` rooms while closed.
+- **Paused-Game Playtime Fairness & Background Timer Cleanup (`coordinator.py`, `play.js`, `tv.js`, `admin-panel.js`):** Stopped accruing daily playtime budget while rooms are paused or after idle TTL room expiry (and scoped playtime accrual to Early Learner rooms when `lockdown_scope == "kids_only"`), tracked the TV fallback bootstrap interval and cleaned up all active frontend intervals/timeouts on `pagehide` (with BFCache `pageshow` recovery), replaced `CSS.escape` selector interpolations with direct property matching for legacy Smart TV Chromium safety, and cleared modal QR state on Admin Panel disconnect.
+
+---
+
 ## [1.3.2] - 2026-11-28
 
 Admin Panel Packs tab uniform card height polish.

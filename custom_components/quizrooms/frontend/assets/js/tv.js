@@ -28,6 +28,7 @@
     attractPage: 0,
     attractTimer: null,
     autoReturnTimer: null,
+    fallbackPollTimer: null,
   };
 
   function playerKey(p) {
@@ -449,6 +450,7 @@
       stopTimerLoop();
       stopAttractTimer();
       stopAutoReturnTimer();
+      stopAutoReturnTimer();
       clearDeltaTimers();
     }
     updateAvailabilityBanner();
@@ -816,7 +818,9 @@
           stopTimerLoop();
           renderOverviewMode(main);
           if (focusedRoomCode) {
-            const restored = main.querySelector(`.tv-room-card[data-follow-code="${CSS.escape ? CSS.escape(focusedRoomCode) : focusedRoomCode}"]`);
+            const restored = Array.from(main.querySelectorAll(".tv-room-card")).find(
+              (el) => el.getAttribute("data-follow-code") === focusedRoomCode
+            );
             if (restored) restored.focus({ preventScroll: true });
           }
         }
@@ -1555,10 +1559,38 @@
         connectWS();
 
         // Resilient fallback sync if WS drops on a Smart TV or iframe
-        setInterval(() => {
-          if (!state.wsConnected) {
-            fetchBootstrap();
+        const startFallbackPoll = () => {
+          if (state.fallbackPollTimer) return;
+          state.fallbackPollTimer = setInterval(() => {
+            if (!state.wsConnected) {
+              fetchBootstrap();
+            }
+          }, 2000);
+        };
+        startFallbackPoll();
+
+        window.addEventListener("pagehide", () => {
+          stopTimerLoop();
+          stopAttractTimer();
+          stopAutoReturnTimer();
+          stopAvailTimer();
+          clearDeltaTimers();
+          if (tvReconnectTimer) {
+            clearTimeout(tvReconnectTimer);
+            tvReconnectTimer = null;
           }
-        }, 2000);
+          if (state.fallbackPollTimer) {
+            clearInterval(state.fallbackPollTimer);
+            state.fallbackPollTimer = null;
+          }
+        });
+        window.addEventListener("pageshow", (evt) => {
+          if (evt && evt.persisted) {
+            startFallbackPoll();
+            connectWS();
+            startAvailTimerIfNeeded();
+            render();
+          }
+        });
       });
     }) ();

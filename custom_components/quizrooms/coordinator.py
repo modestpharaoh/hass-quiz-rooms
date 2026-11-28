@@ -184,6 +184,8 @@ class QuizRoomsCoordinator:
         self._ha_schedule_unsub: Callable[[], None] | None = None
         self._ha_schedule_tracked_entity: str = ""
         self._last_availability_sig: tuple[bool, str, str] | None = None
+        self._availability_lock = asyncio.Lock()
+        self._persisting_options: bool = False
         self._entity_listeners: list[Callable[[], None]] = []
 
         self.apply_options(options or {})
@@ -261,11 +263,13 @@ class QuizRoomsCoordinator:
         raw_url = str(options.get(CONF_CUSTOM_LAN_BASE_URL, DEFAULT_CUSTOM_LAN_BASE_URL) or "").strip()
         self.custom_lan_base_url = raw_url.rstrip("/")
 
-        if CONF_STAGE_EFFECTS in options:
+        if CONF_STAGE_EFFECTS in options and not self._persisting_options:
             self.stage_director.update_config(options.get(CONF_STAGE_EFFECTS) or {})
-        if CONF_ACCESS_SCHEDULE in options:
+        schedule_updated_externally = False
+        if CONF_ACCESS_SCHEDULE in options and not self._persisting_options:
             self.access_schedule.update_config(options.get(CONF_ACCESS_SCHEDULE) or {}, strict=False)
             self._sync_ha_schedule_listener()
+            schedule_updated_externally = True
 
         # Dynamic security revocation: if External Access is enabled at runtime, immediately
         # disarm stage room, cancel countdown warnings & stage pulses, and restore lights.
@@ -283,6 +287,18 @@ class QuizRoomsCoordinator:
                 pass
             else:
                 self.stage_director.schedule_restore_lights(0.0)
+
+        if schedule_updated_externally and self._cleanup_task is not None and not self._cleanup_task.done():
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                pass
+            else:
+                self._reschedule_boundary_timer()
+                task = asyncio.create_task(self.async_enforce_availability_transition(broadcast=True))
+                self._schedule_event_tasks.add(task)
+                task.add_done_callback(self._schedule_event_tasks.discard)
+
         self.notify_entities()
 
     def is_room_stage_armed(self, code: str) -> bool:
@@ -453,7 +469,11 @@ class QuizRoomsCoordinator:
             if callable(updater):
                 new_options = dict(getattr(self._entry, "options", {}) or {})
                 new_options[CONF_STAGE_EFFECTS] = dict(updated)
-                updater(self._entry, options=new_options)
+                self._persisting_options = True
+                try:
+                    updater(self._entry, options=new_options)
+                finally:
+                    self._persisting_options = False
 
         await self.broadcast_tv_mode()
         self.notify_entities()
@@ -617,6 +637,15 @@ class QuizRoomsCoordinator:
             return True
         return False
 
+    def has_running_unpaused_games(self, *, kids_only: bool = False) -> bool:
+        for room in self.engine.rooms.values():
+            if room.status != ROOM_STATUS_IN_PROGRESS or room.paused:
+                continue
+            if kids_only and not self._is_room_kids(room):
+                continue
+            return True
+        return False
+
     def get_availability(self) -> AvailabilitySnapshot:
         kids_only = self.access_schedule.config.lockdown_scope == LOCKDOWN_SCOPE_KIDS_ONLY
         return self.access_schedule.evaluate(
@@ -655,12 +684,27 @@ class QuizRoomsCoordinator:
     ) -> None:
         """Enforce access schedule server-side; raises AccessDeniedError (423) when blocked."""
         snap = self.get_availability()
+        room = self.engine.get_room(room_code) if room_code else None
+        effective_pids: list[str]
+        if isinstance(pack_ids, str):
+            effective_pids = [pack_ids] if pack_ids.strip() else []
+        elif pack_ids is not None:
+            effective_pids = [str(p) for p in pack_ids if p is not None]
+        elif action == "update_settings" and room is not None:
+            effective_pids = list(getattr(room.settings, "pack_ids", ()) or ())
+        else:
+            effective_pids = []
+
+        if action == "create_room" and not effective_pids:
+            all_packs = self.pack_registry.list_packs()
+            if all_packs:
+                effective_pids = [all_packs[0].pack_id]
+
         audiences: list[str] = []
-        for pid in pack_ids or ():
+        for pid in effective_pids:
             pack = self.pack_registry.get_pack(str(pid))
             if pack is not None:
                 audiences.append(pack.audience)
-        room = self.engine.get_room(room_code) if room_code else None
         room_is_kids = self._is_room_kids(room) if room is not None else False
         room_in_progress = bool(room is not None and room.status == ROOM_STATUS_IN_PROGRESS)
         self.access_schedule.check_action_allowed(
@@ -681,7 +725,11 @@ class QuizRoomsCoordinator:
         if callable(updater):
             new_options = dict(getattr(self._entry, "options", {}) or {})
             new_options[CONF_ACCESS_SCHEDULE] = self.access_schedule.config.to_dict()
-            updater(self._entry, options=new_options)
+            self._persisting_options = True
+            try:
+                updater(self._entry, options=new_options)
+            finally:
+                self._persisting_options = False
 
     def _unsub_ha_schedule_listener(self) -> None:
         unsub = self._ha_schedule_unsub
@@ -769,9 +817,13 @@ class QuizRoomsCoordinator:
         if delta > 0:
             self.access_schedule.record_playtime_seconds(delta)
 
+    def _is_playtime_accruing(self) -> bool:
+        kids_only = self.access_schedule.config.lockdown_scope == LOCKDOWN_SCOPE_KIDS_ONLY
+        return self.has_running_unpaused_games(kids_only=kids_only)
+
     def _sync_playtime_tracker(self) -> None:
-        """Run a lightweight 30s accrual ticker only while at least one room is in_progress."""
-        running = self.has_in_progress_games()
+        """Run a lightweight 30s accrual ticker only while at least one unpaused room is in_progress."""
+        running = self._is_playtime_accruing()
         if running:
             if self._playtime_last_mono is None:
                 self._playtime_last_mono = self._mono()
@@ -790,9 +842,9 @@ class QuizRoomsCoordinator:
 
     async def _playtime_loop(self) -> None:
         try:
-            while self.has_in_progress_games():
+            while self._is_playtime_accruing():
                 await asyncio.sleep(30.0)
-                if not self.has_in_progress_games():
+                if not self._is_playtime_accruing():
                     break
                 self._flush_elapsed_playtime()
                 await self.access_schedule.async_save_runtime(force=False)
@@ -853,6 +905,12 @@ class QuizRoomsCoordinator:
 
     async def async_enforce_availability_transition(self, *, broadcast: bool = True) -> AvailabilitySnapshot:
         """Re-evaluate access schedule, enforce lockdowns/grace closures, emit HA events, and push WS."""
+        async with self._availability_lock:
+            return await self._async_enforce_availability_transition_locked(broadcast=broadcast)
+
+    async def _async_enforce_availability_transition_locked(
+        self, *, broadcast: bool = True
+    ) -> AvailabilitySnapshot:
         snap = self.get_availability()
 
         if self.access_schedule.should_fire_closing_soon(snap) and snap.next_close_at is not None:
@@ -1070,6 +1128,7 @@ class QuizRoomsCoordinator:
                             await self.broadcast_tv_mode()
                         await self.broadcast_room_closed(code, reason="Room expired due to inactivity.")
                     self.prune_unused_pinned_media()
+                    self._sync_playtime_tracker()
                     await self.broadcast_lobby_and_tv()
                     self.notify_entities()
         except asyncio.CancelledError:
@@ -1539,6 +1598,7 @@ class QuizRoomsCoordinator:
             self._cancel_room_timer(room.code)
         elif room.phase == PHASE_QUESTION:
             self.schedule_room_timer(room.code)
+        self._sync_playtime_tracker()
         await self.broadcast_room_state(room.code)
         await self.broadcast_lobby_and_tv()
         self.notify_entities()
@@ -1572,7 +1632,11 @@ class QuizRoomsCoordinator:
                 return room
             room.pinned_media = pinned
         self.schedule_room_timer(room.code)
-        self.access_schedule.record_game_started()
+        if (
+            self.access_schedule.config.lockdown_scope != LOCKDOWN_SCOPE_KIDS_ONLY
+            or self._is_room_kids(room)
+        ):
+            self.access_schedule.record_game_started()
         self._sync_playtime_tracker()
         await self.broadcast_room_state(room.code)
         await self.broadcast_lobby_and_tv()

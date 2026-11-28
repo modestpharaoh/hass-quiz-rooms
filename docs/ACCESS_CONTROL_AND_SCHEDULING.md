@@ -118,7 +118,7 @@ Daily playtime counters and active overrides are persisted via Home Assistant's 
 
 QuizRooms avoids busy polling loops by computing the exact next state boundary:
 - **`_schedule_boundary_task`:** Single tracked `asyncio.Task` sleeping until the earliest upcoming boundary (`next_open_at`, `next_close_at`, `closing_warning_minutes` lead time, `override_until`, `grace_deadline`, or local midnight), clamped to `[1.0s, 3600.0s]` so DST clock shifts are re-evaluated safely without drift.
-- **`_playtime_task`:** Lightweight 30-second monotonic accrual loop that runs **only** while at least one room has `status == "in_progress"`. Starts automatically in `async_start_game()` and flushes/stops automatically when games finish or close.
+- **`_playtime_task`:** Lightweight 30-second monotonic accrual loop that runs **only** while at least one unpaused room matching the active `lockdown_scope` has `status == "in_progress"`. Starts automatically in `async_start_game()`, flushes/pauses cleanly on `async_pause_room()`, and flushes/stops automatically when games finish, close, or expire.
 - **`_finale_close_task`:** When the final active game reaches `PHASE_FINALE` during `grace_finishing`, gives players a `15s` podium celebration beat (`FINALE_GRACE_CELEBRATION_SECONDS`) before transitioning cleanly to `closed`.
 - **`_ha_schedule_unsub` & `_schedule_event_tasks`:** When `schedule_source == "ha_schedule"`, subscribes via `async_track_state_change_event(hass, [ha_schedule_entity], ...)` and tracks any spawned transition tasks in a set with `add_done_callback(discard)`. Switching back to `weekly` or unloading immediately unsubscribes.
 - **Shutdown Cleanup (`coordinator.async_shutdown()`):** Cancels `_schedule_boundary_task`, `_playtime_task`, `_finale_close_task`, and `_schedule_event_tasks`, unsubscribes `_ha_schedule_unsub`, and force-flushes `Store`.
@@ -167,7 +167,7 @@ Included in `GET /quizrooms/api/public/bootstrap`, WS `hello`, WS `lobby_update`
 | `GET /quizrooms/play` & `/quizrooms/tv` | Serve SPA HTML | Serve SPA HTML | Serve SPA HTML *(renders Closed Screen)* | Serve SPA HTML |
 | `GET /quizrooms/api/public/bootstrap` | Normal + `availability` | `can_create_room: false` + `availability` | `rooms: []`, `room: null`, `can_create_room: false` | Hides `kids_mode` rooms + `availability` |
 | `POST /quizrooms/api/public/avatar` | Allowed | `423 Locked` | `423 Locked` (`quizrooms_closed`) | Allowed |
-| `POST /quizrooms/api/public/tv_mode` | Allowed | Allowed | `423 Locked` (`quizrooms_closed`) | Allowed |
+| `POST /quizrooms/api/public/tv_mode` | Allowed | Allowed | `423 Locked` (`quizrooms_closed`) | Blocked if following a `kids_mode` room (`423 Locked`) |
 | `WS connect` (`lobby` / `tv` / `room`) | Allowed | Allowed | Allowed *(read-only so clients auto-wake on reopen)* | Allowed |
 | `WS create_room` | Allowed | Error `quizrooms_closing` | Error `quizrooms_closed` | Blocked if `kids_mode=True` or any pack has `audience="kids"` |
 | `WS join_room` | Allowed | Reconnects to running games allowed; new joins blocked | Error `quizrooms_closed` | Blocked for kids rooms |

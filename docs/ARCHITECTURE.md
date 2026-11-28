@@ -6,7 +6,7 @@ This document describes the end-to-end backend, networking, security, real-time 
 
 ## 1. Design Principles
 
-1. **Local-First & Zero External Dependencies:** No external CDNs, no cloud APIs, no telemetry, and no third-party Python `requirements` in `manifest.json`. Every HTML page, stylesheet, JavaScript module, QR generator, Web Audio synthesizer, local WOFF font file, avatar, pack cover, flag, map silhouette, logo, early-learning illustration, and diagram SVG (813 SVGs across 48 built-in packs / 3,348 questions) is served locally by Home Assistant.
+1. **Local-First & Zero External Dependencies:** No external CDNs, no cloud APIs, no telemetry, and no third-party Python `requirements` in `manifest.json`. Every HTML page, stylesheet, JavaScript module, QR generator, Web Audio synthesizer, local WOFF font file, avatar, pack cover, flag, map silhouette, logo, early-learning illustration, and diagram SVG (1,071 SVGs across 61 built-in packs / 4,299 questions) is served locally by Home Assistant.
 2. **Defense-in-Depth LAN Isolation:** Guest phones and Smart TVs join without Home Assistant credentials, so every unauthenticated route is strictly protected by a fail-closed `NetworkGuard` allowing only RFC 1918 / IPv6 ULA / link-local / admin-configured CIDRs by default.
 3. **Strict Home Assistant Async Compliance:** Zero blocking filesystem I/O inside any `async def` coroutine. Disk scans, pack loading, ZIP imports, asset reads, and media pinning are offloaded via `hass.async_add_executor_job`.
 4. **Snapshot Isolation:** Running games snapshot their selected questions and pin referenced media bytes in memory on `start_game`, preventing mid-game pack edits or deletions from disrupting live rooms.

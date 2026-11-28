@@ -13,6 +13,7 @@ import pytest
 from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.quizrooms import async_setup_entry, async_unload_entry
+from custom_components.quizrooms.config_flow import QuizRoomsOptionsFlow
 from custom_components.quizrooms.access_schedule import (
     AccessDeniedError,
     AccessScheduleError,
@@ -26,7 +27,10 @@ from custom_components.quizrooms.const import (
     ACCESS_STATE_GRACE_FINISHING,
     ACCESS_STATE_OPEN,
     CONF_ACCESS_SCHEDULE,
+    CONF_ALLOWED_SUBNETS,
     CONF_ALLOW_EXTERNAL_ACCESS,
+    CONF_CUSTOM_LAN_BASE_URL,
+    CONF_STAGE_EFFECTS,
     DOMAIN,
     EVENT_AVAILABILITY_CHANGED,
     EVENT_CLOSING_SOON,
@@ -516,6 +520,230 @@ def test_access_entities_services_and_input_validation_hardening(tmp_path: Path)
                 ],
             )
         assert len(sanitize_closed_message("A" * 500)) == 160
+
+        assert await async_unload_entry(hass, entry) is True
+
+    asyncio.run(run())
+
+
+def test_options_flow_preserves_access_schedule_and_lockdown(tmp_path: Path) -> None:
+    """Ensure saving HA Configure (OptionsFlow) never erases CONF_ACCESS_SCHEDULE or unlocks QuizRooms."""
+    hass = _FakeHass(tmp_path)
+    locked_schedule = {
+        "enabled": False,
+        "schedule_enabled": True,
+        "daily_limit_minutes": 45,
+        "custom_closed_message": "Bedtime lockdown!",
+    }
+    stage_cfg = {"enabled": True, "speaker_volume": 0.4}
+    entry = _FakeEntry(
+        options={
+            CONF_ALLOW_EXTERNAL_ACCESS: False,
+            CONF_ALLOWED_SUBNETS: "192.168.1.0/24",
+            CONF_CUSTOM_LAN_BASE_URL: "",
+            CONF_ACCESS_SCHEDULE: dict(locked_schedule),
+            CONF_STAGE_EFFECTS: dict(stage_cfg),
+        }
+    )
+
+    async def run() -> None:
+        assert await async_setup_entry(hass, entry) is True
+        coord: QuizRoomsCoordinator = hass.data[DOMAIN]["coordinator"]
+        assert coord.get_availability().open is False
+        assert coord.get_availability().reason == "manual_disabled"
+
+        flow = QuizRoomsOptionsFlow(entry)
+        flow.async_create_entry = lambda *, title, data: {  # type: ignore[attr-defined]
+            "type": "create_entry",
+            "title": title,
+            "data": data,
+        }
+        res = await flow.async_step_init(
+            {
+                CONF_ALLOW_EXTERNAL_ACCESS: False,
+                CONF_ALLOWED_SUBNETS: ["10.99.0.0/24"],
+                CONF_CUSTOM_LAN_BASE_URL: "http://192.168.1.50:8123/",
+            }
+        )
+        assert res["type"] == "create_entry"
+        saved_opts = res["data"]
+        assert saved_opts[CONF_CUSTOM_LAN_BASE_URL] == "http://192.168.1.50:8123"
+        assert saved_opts[CONF_ACCESS_SCHEDULE]["enabled"] is False
+        assert saved_opts[CONF_ACCESS_SCHEDULE]["daily_limit_minutes"] == 45
+        assert saved_opts[CONF_ACCESS_SCHEDULE]["custom_closed_message"] == "Bedtime lockdown!"
+        assert saved_opts[CONF_STAGE_EFFECTS]["enabled"] is True
+
+        coord.apply_options(saved_opts)
+        snap = coord.get_availability()
+        assert snap.open is False
+        assert snap.reason == "manual_disabled"
+        assert snap.custom_closed_message == "Bedtime lockdown!"
+
+        assert await async_unload_entry(hass, entry) is True
+
+    asyncio.run(run())
+
+
+def test_kids_only_lockdown_bypass_vectors_blocked(tmp_path: Path) -> None:
+    """Block kids_only bypasses via omitted pack_ids, partial/string update_settings, and tv_set_mode."""
+    hass = _FakeHass(tmp_path)
+    entry = _FakeEntry()
+    clock = _MutableClock(datetime(2026, 11, 23, 21, 0, tzinfo=timezone.utc))  # Monday 21:00 (closed)
+
+    async def run() -> None:
+        assert await async_setup_entry(hass, entry) is True
+        coord: QuizRoomsCoordinator = hass.data[DOMAIN]["coordinator"]
+        coord.access_schedule._now_fn = clock
+        await coord.async_update_access_schedule(
+            {
+                "enabled": True,
+                "schedule_enabled": True,
+                "schedule_source": "weekly",
+                "lockdown_scope": LOCKDOWN_SCOPE_KIDS_ONLY,
+                "closing_policy": "close_immediately",
+                "weekly": {
+                    "mon": {"enabled": True, "windows": [{"start": "15:00", "end": "18:00"}]},
+                },
+            }
+        )
+        assert coord.get_availability().state_detail == ACCESS_STATE_CLOSED
+
+        ws_view = QuizRoomsWebSocketView(coord)
+        fake_ws = _FakeWS()
+        client = WSClient(ws=fake_ws, role="lobby", client_ip="192.168.1.25")
+
+        # Vector A: omitted/empty pack_ids when alphabetical default pack[0] ('ABC Letters') is kids
+        first_pack = coord.pack_registry.list_packs()[0]
+        assert first_pack.audience == "kids"
+        await ws_view._handle_message(client, json.dumps({"type": "create_room", "nickname": "Sneaky"}))
+        assert fake_ws.sent[-1]["type"] == "error"
+        assert fake_ws.sent[-1]["code"] == "quizrooms_closed"
+
+        # General trivia room creation still succeeds under kids_only lockdown
+        await ws_view._handle_message(
+            client,
+            json.dumps(
+                {
+                    "type": "create_room",
+                    "nickname": "AdultHost",
+                    "pack_ids": ["general_knowledge_en"],
+                    "kids_mode": False,
+                }
+            ),
+        )
+        created = fake_ws.sent[-1]
+        assert created["type"] == "room_created"
+        gen_code = created["code"]
+        host_token = created["host_token"]
+
+        # Vector B: update_settings switching general room to kids pack (list or bare string) without kids_mode=True
+        for payload_packs in (["kids_animals_en"], "kids_animals_en"):
+            await ws_view._handle_message(
+                client,
+                json.dumps(
+                    {
+                        "type": "update_settings",
+                        "code": gen_code,
+                        "host_token": host_token,
+                        "pack_ids": payload_packs,
+                    }
+                ),
+            )
+            assert fake_ws.sent[-1]["type"] == "error"
+            assert fake_ws.sent[-1]["code"] == "quizrooms_closed"
+
+        # Vector C: if a kids room exists (e.g. created by admin with bypass_schedule=True),
+        # public tv_set_mode cannot switch TV to follow it while kids_only lockdown is active,
+        # whereas following the general room and returning to overview remain allowed.
+        kids_res = await hass.services.invoke(
+            SERVICE_CREATE_ROOM,
+            {
+                "pack_ids": ["kids_animals_en"],
+                "kids_mode": True,
+                "bypass_schedule": True,
+            },
+        )
+        kids_code = kids_res["room_code"]
+
+        tv_view = QuizRoomsPublicTVModeView(coord)
+        resp_gen = await tv_view.post(
+            _FakeJsonRequest({"mode": "follow", "room_code": gen_code}, remote="192.168.1.30")
+        )
+        assert resp_gen.status == 200
+
+        resp_kids = await tv_view.post(
+            _FakeJsonRequest({"mode": "follow", "room_code": kids_code}, remote="192.168.1.30")
+        )
+        assert resp_kids.status == 423
+
+        tv_ws = _FakeWS()
+        tv_client = WSClient(ws=tv_ws, role="tv", client_ip="192.168.1.30")
+        await ws_view._handle_message(
+            tv_client,
+            json.dumps({"type": "tv_set_mode", "mode": "follow", "room_code": kids_code}),
+        )
+        assert tv_ws.sent[-1]["type"] == "error"
+        assert tv_ws.sent[-1]["code"] == "quizrooms_closed"
+
+        assert await async_unload_entry(hass, entry) is True
+
+    asyncio.run(run())
+
+
+def test_paused_games_and_kids_only_scope_do_not_burn_playtime_budget(tmp_path: Path) -> None:
+    """Ensure paused games stop accruing playtime while paused, and adult rooms don't burn kids_only budget."""
+    hass = _FakeHass(tmp_path)
+    entry = _FakeEntry()
+    mono_val = [1000.0]
+
+    async def run() -> None:
+        assert await async_setup_entry(hass, entry) is True
+        coord: QuizRoomsCoordinator = hass.data[DOMAIN]["coordinator"]
+        coord._mono = lambda: mono_val[0]
+        coord.access_schedule._mono_fn = coord._mono
+
+        room, _sess, host_tok = coord.engine.create_room(
+            host_session_token="s_pause_1",
+            host_nickname="Host",
+            pack_ids=["kids_animals_en"],
+            kids_mode=True,
+        )
+        await coord.async_start_game(room.code, host_token=host_tok)
+        assert coord._playtime_task is not None
+        assert coord._playtime_last_mono == pytest.approx(1000.0)
+
+        # Play 120s then pause: 120s flushed, tracker stopped
+        mono_val[0] = 1120.0
+        await coord.async_pause_room(room.code, paused=True, host_token=host_tok)
+        assert coord.access_schedule.runtime.playtime_seconds == pytest.approx(120.0)
+        assert coord._playtime_task is None
+        assert coord._playtime_last_mono is None
+
+        # Stay paused for 30 minutes (1800s), then resume -> zero budget burned while paused!
+        mono_val[0] = 2920.0
+        await coord.async_pause_room(room.code, paused=False, host_token=host_tok)
+        assert coord.access_schedule.runtime.playtime_seconds == pytest.approx(120.0)
+        assert coord._playtime_task is not None
+        assert coord._playtime_last_mono == pytest.approx(2920.0)
+
+        # Play 60s more then close -> total 180s
+        mono_val[0] = 2980.0
+        await coord.async_close_room(room.code, is_admin=True)
+        assert coord.access_schedule.runtime.playtime_seconds == pytest.approx(180.0)
+        assert coord._playtime_task is None
+
+        # Under kids_only scope, starting a general adult room must NOT start playtime tracker
+        await coord.async_update_access_schedule({"lockdown_scope": LOCKDOWN_SCOPE_KIDS_ONLY})
+        adult_room, _s2, adult_host = coord.engine.create_room(
+            host_session_token="s_adult_1",
+            host_nickname="Adult",
+            pack_ids=["general_knowledge_en"],
+            kids_mode=False,
+        )
+        games_before = coord.access_schedule.runtime.games_played_today
+        await coord.async_start_game(adult_room.code, host_token=adult_host)
+        assert coord._playtime_task is None
+        assert coord.access_schedule.runtime.games_played_today == games_before
 
         assert await async_unload_entry(hass, entry) is True
 

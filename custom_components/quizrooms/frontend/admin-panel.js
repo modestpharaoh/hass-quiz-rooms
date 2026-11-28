@@ -70,6 +70,7 @@ class QuizRoomsAdminPanel extends HTMLElement {
       clearTimeout(this._bannerTimer);
       this._bannerTimer = null;
     }
+    this._qrRoomCode = null;
     if (this._mql.removeEventListener) this._mql.removeEventListener("change", this._onMediaChange);
   }
 

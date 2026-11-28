@@ -382,6 +382,12 @@ class QuizRoomsPublicBootstrapView(_QuizRoomsBaseView):
                 # Auto-reset stale follow target back to overview
                 self.coordinator.tv_state.mode = "overview"
                 self.coordinator.tv_state.room_code = None
+            elif (
+                avail_snap.state_detail == ACCESS_STATE_CLOSED
+                and avail_snap.lockdown_scope == LOCKDOWN_SCOPE_KIDS_ONLY
+                and self.coordinator._is_room_kids(followed_room)
+            ):
+                followed_room = None
 
         return web.json_response(
             {
@@ -535,13 +541,21 @@ class QuizRoomsPublicTVModeView(_QuizRoomsBaseView):
         if too_large is not None:
             return too_large
 
+        req_mode = str(body.get("mode") or "overview")
+        req_room = str(body.get("room_code") or "").strip().upper() or None
         try:
+            self.coordinator.enforce_public_action(
+                "tv_set_mode",
+                room_code=req_room if req_mode.strip().lower() == "follow" else None,
+            )
             tv = await self.coordinator.async_set_tv_mode(
-                mode=str(body.get("mode") or "overview"),
+                mode=req_mode,
                 room_code=body.get("room_code"),
                 theme=body.get("theme"),
                 is_admin=False,
             )
+        except AccessDeniedError as err:
+            return web.json_response(err.to_dict(), status=err.status_code)
         except EngineError as err:
             return web.json_response(err.to_dict(), status=err.status_code)
 
@@ -615,6 +629,12 @@ class QuizRoomsWebSocketView(_QuizRoomsBaseView):
                 if followed_room is None:
                     self.coordinator.tv_state.mode = "overview"
                     self.coordinator.tv_state.room_code = None
+                elif (
+                    avail_snap.state_detail == ACCESS_STATE_CLOSED
+                    and avail_snap.lockdown_scope == LOCKDOWN_SCOPE_KIDS_ONLY
+                    and self.coordinator._is_room_kids(followed_room)
+                ):
+                    followed_room = None
 
             # Push initial snapshot on connect (includes followed room atomically for TV)
             await ws.send_json(
@@ -696,11 +716,14 @@ class QuizRoomsWebSocketView(_QuizRoomsBaseView):
 
             if msg_type == "create_room":
                 raw_pids = data.get("pack_ids")
-                pid_list = (
-                    list(raw_pids)
-                    if isinstance(raw_pids, list)
-                    else ([str(raw_pids)] if raw_pids else [])
-                )
+                if raw_pids is None:
+                    pid_list: list[str] | None = None
+                elif isinstance(raw_pids, (list, tuple)):
+                    pid_list = [str(p) for p in raw_pids if p is not None]
+                elif isinstance(raw_pids, str):
+                    pid_list = [raw_pids] if raw_pids.strip() else []
+                else:
+                    raise EngineError("invalid_pack", "pack_ids must be a list of pack IDs.")
                 self.coordinator.enforce_public_action(
                     "create_room",
                     kids_mode=bool(data.get("kids_mode")),
@@ -711,7 +734,7 @@ class QuizRoomsWebSocketView(_QuizRoomsBaseView):
                     host_nickname=str(data.get("nickname") or ""),
                     host_avatar=data.get("avatar"),
                     room_name=data.get("room_name"),
-                    pack_ids=data.get("pack_ids"),
+                    pack_ids=pid_list,
                     round_count=data.get("round_count"),
                     timer_seconds=data.get("timer_seconds"),
                     answer_mode=data.get("answer_mode"),
@@ -817,7 +840,14 @@ class QuizRoomsWebSocketView(_QuizRoomsBaseView):
             if msg_type == "update_settings":
                 code = str(data.get("code") or client.room_code or "")
                 raw_pids = data.get("pack_ids")
-                pid_list = list(raw_pids) if isinstance(raw_pids, list) else None
+                if raw_pids is None:
+                    pid_list = None
+                elif isinstance(raw_pids, (list, tuple)):
+                    pid_list = [str(p) for p in raw_pids if p is not None]
+                elif isinstance(raw_pids, str):
+                    pid_list = [raw_pids] if raw_pids.strip() else []
+                else:
+                    raise EngineError("invalid_pack", "pack_ids must be a list of pack IDs.")
                 self.coordinator.enforce_public_action(
                     "update_settings",
                     kids_mode=bool(data.get("kids_mode")),
@@ -828,7 +858,7 @@ class QuizRoomsWebSocketView(_QuizRoomsBaseView):
                     code,
                     host_token=data.get("host_token"),
                     room_name=data.get("room_name"),
-                    pack_ids=data.get("pack_ids"),
+                    pack_ids=pid_list,
                     round_count=data.get("round_count"),
                     timer_seconds=data.get("timer_seconds"),
                     answer_mode=data.get("answer_mode"),
@@ -965,9 +995,14 @@ class QuizRoomsWebSocketView(_QuizRoomsBaseView):
 
             if msg_type == "tv_set_mode":
                 # TV dashboard on-screen click / remote switcher (non-admin)
-                self.coordinator.enforce_public_action("tv_set_mode")
+                req_mode = str(data.get("mode") or "overview")
+                req_room = str(data.get("room_code") or "").strip().upper() or None
+                self.coordinator.enforce_public_action(
+                    "tv_set_mode",
+                    room_code=req_room if req_mode.strip().lower() == "follow" else None,
+                )
                 await self.coordinator.async_set_tv_mode(
-                    mode=str(data.get("mode") or "overview"),
+                    mode=req_mode,
                     room_code=data.get("room_code"),
                     theme=data.get("theme"),
                     is_admin=False,

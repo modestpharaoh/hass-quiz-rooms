@@ -1815,7 +1815,9 @@
             const id = removeBtn.getAttribute("data-unselect-pack");
             if (id) {
               state.createSelectedPacks.delete(id);
-              const cb = packListEl ? packListEl.querySelector(`input[name="pack_id"][value="${CSS.escape ? CSS.escape(id) : id.replace(/"/g, '\\"')}"]`) : null;
+              const cb = packListEl
+                ? Array.from(packListEl.querySelectorAll('input[name="pack_id"]')).find((el) => el.value === id)
+                : null;
               if (cb) {
                 cb.checked = false;
                 const row = cb.closest(".pack-check-item");
@@ -3014,8 +3016,21 @@
         }
       });
       window.addEventListener("pagehide", () => {
+        stopAvailTimer();
+        stopTimerLoop();
+        clearTimeout(toastTimer);
+        clearTimeout(packSearchDebounceTimer);
         if (hasSpeechSupport()) {
           try { window.speechSynthesis.cancel(); } catch (_) { }
+        }
+      });
+      window.addEventListener("pageshow", (e) => {
+        if (e && e.persisted) {
+          reconnectNowIfNeeded();
+          startAvailTimerIfNeeded();
+          if (state.room && state.room.phase === "question" && !state.room.paused) {
+            startTimerLoop();
+          }
         }
       });
       window.addEventListener("online", () => {
