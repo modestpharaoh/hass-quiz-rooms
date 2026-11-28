@@ -442,12 +442,11 @@ def test_streamlined_services_create_query_control_cue_and_unload(tmp_path: Path
 
 def test_services_yaml_hassfest_schema_and_selector_coercion(tmp_path: Path) -> None:
     """Validate services.yaml against Hassfest selector rules and verify UI string/float coercion."""
-    import yaml
+    import re
     from tests.conftest import REPO_ROOT
 
     services_path = REPO_ROOT / "custom_components" / "quizrooms" / "services.yaml"
-    raw = yaml.safe_load(services_path.read_text(encoding="utf-8"))
-    assert isinstance(raw, dict)
+    services_text = services_path.read_text(encoding="utf-8")
     expected_services = {
         SERVICE_CONTROL_ROOM,
         SERVICE_OPEN_TV_DASHBOARD,
@@ -458,36 +457,60 @@ def test_services_yaml_hassfest_schema_and_selector_coercion(tmp_path: Path) -> 
         SERVICE_SET_DAY_SCHEDULE,
         SERVICE_SET_ACCESS_OVERRIDE,
     }
-    assert set(raw.keys()) == expected_services
 
-    allowed_selectors = {"text", "select", "boolean", "number", "entity", "object"}
-    for svc_name, svc_def in raw.items():
-        assert isinstance(svc_def.get("name"), str) and svc_def["name"].strip(), svc_name
-        assert isinstance(svc_def.get("description"), str) and svc_def["description"].strip(), svc_name
-        fields = svc_def.get("fields")
-        assert isinstance(fields, dict) and fields, svc_name
-        for field_name, field_def in fields.items():
-            ctx = f"{svc_name}.fields.{field_name}"
-            assert isinstance(field_def.get("name"), str) and field_def["name"].strip(), ctx
-            assert isinstance(field_def.get("description"), str) and field_def["description"].strip(), ctx
-            selector = field_def.get("selector")
-            assert isinstance(selector, dict) and len(selector) == 1, ctx
-            sel_type, sel_cfg = next(iter(selector.items()))
-            assert sel_type in allowed_selectors, f"Unknown selector '{sel_type}' at {ctx}"
-            if sel_type == "select":
-                assert isinstance(sel_cfg, dict), ctx
-                options = sel_cfg.get("options")
-                assert isinstance(options, list) and options, ctx
-                for idx, opt in enumerate(options):
-                    if isinstance(opt, dict):
-                        assert isinstance(opt.get("label"), str) and opt["label"].strip(), f"{ctx}[{idx}].label"
-                        # Hassfest strictly requires SelectSelector option values to be str!
-                        assert isinstance(opt.get("value"), str), (
-                            f"Hassfest requires str at {ctx}.selector.select.options[{idx}].value, "
-                            f"got {type(opt.get('value')).__name__}: {opt.get('value')!r}"
-                        )
-                    else:
-                        assert isinstance(opt, str), f"{ctx}[{idx}]"
+    # Pure-stdlib checks (runs in minimal CI without PyYAML):
+    top_level_services = set(re.findall(r"^([a-z0-9_]+):\s*$", services_text, flags=re.MULTILINE))
+    assert top_level_services == expected_services
+    for lineno, line in enumerate(services_text.splitlines(), start=1):
+        m = re.match(r"^\s+value:\s*(.+?)\s*$", line)
+        if m:
+            raw_val = m.group(1)
+            # Hassfest requires SelectSelector option values to parse as YAML strings, not int/float/bool/null
+            assert not re.fullmatch(r"-?\d+(?:\.\d+)?", raw_val), (
+                f"services.yaml:{lineno}: unquoted numeric select value {raw_val!r} fails Hassfest"
+            )
+            assert raw_val.lower() not in {"true", "false", "yes", "no", "on", "off", "null", "~"}, (
+                f"services.yaml:{lineno}: unquoted boolean/null select value {raw_val!r} fails Hassfest"
+            )
+
+    try:
+        import yaml  # type: ignore[import-not-found]
+    except ImportError:
+        yaml = None
+
+    if yaml is not None:
+        raw = yaml.safe_load(services_text)
+        assert isinstance(raw, dict)
+        assert set(raw.keys()) == expected_services
+
+        allowed_selectors = {"text", "select", "boolean", "number", "entity", "object"}
+        for svc_name, svc_def in raw.items():
+            assert isinstance(svc_def.get("name"), str) and svc_def["name"].strip(), svc_name
+            assert isinstance(svc_def.get("description"), str) and svc_def["description"].strip(), svc_name
+            fields = svc_def.get("fields")
+            assert isinstance(fields, dict) and fields, svc_name
+            for field_name, field_def in fields.items():
+                ctx = f"{svc_name}.fields.{field_name}"
+                assert isinstance(field_def.get("name"), str) and field_def["name"].strip(), ctx
+                assert isinstance(field_def.get("description"), str) and field_def["description"].strip(), ctx
+                selector = field_def.get("selector")
+                assert isinstance(selector, dict) and len(selector) == 1, ctx
+                sel_type, sel_cfg = next(iter(selector.items()))
+                assert sel_type in allowed_selectors, f"Unknown selector '{sel_type}' at {ctx}"
+                if sel_type == "select":
+                    assert isinstance(sel_cfg, dict), ctx
+                    options = sel_cfg.get("options")
+                    assert isinstance(options, list) and options, ctx
+                    for idx, opt in enumerate(options):
+                        if isinstance(opt, dict):
+                            assert isinstance(opt.get("label"), str) and opt["label"].strip(), f"{ctx}[{idx}].label"
+                            # Hassfest strictly requires SelectSelector option values to be str!
+                            assert isinstance(opt.get("value"), str), (
+                                f"Hassfest requires str at {ctx}.selector.select.options[{idx}].value, "
+                                f"got {type(opt.get('value')).__name__}: {opt.get('value')!r}"
+                            )
+                        else:
+                            assert isinstance(opt, str), f"{ctx}[{idx}]"
 
     # Also verify runtime HA UI payload types: SelectSelector sends str ("30" / "0")
     # and NumberSelector sends float (10.0 / 30.0)
