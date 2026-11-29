@@ -14,12 +14,10 @@ from custom_components.quizrooms.avatars import MAX_AVATAR_UPLOAD_BYTES
 from custom_components.quizrooms.const import MAX_PLAYERS_PER_ROOM, PHASE_QUESTION
 from custom_components.quizrooms.coordinator import QuizRoomsCoordinator, WSClient
 from custom_components.quizrooms.engine import EngineError
-from custom_components.quizrooms.network_guard import (
-    NetworkGuard,
-    create_network_guard_middleware,
-)
 from custom_components.quizrooms.views import (
     QuizRoomsAdminTVView,
+    QuizRoomsAvatarView,
+    QuizRoomsMediaView,
     QuizRoomsPlayView,
     QuizRoomsPublicAvatarUploadView,
     QuizRoomsPublicTVModeView,
@@ -82,39 +80,56 @@ def test_bounded_avatar_upload_rejects_oversized_non_multipart_body(tmp_path: Pa
     asyncio.run(run())
 
 
-def test_network_guard_middleware_guards_avatar_and_allows_remote_authenticated_ha_admin() -> None:
-    guard = NetworkGuard(allow_external_access=False)
-    middleware = create_network_guard_middleware(guard)
-
-    async def ok_handler(_req: Any) -> Any:
-        from aiohttp import web
-
-        return web.Response(status=200, text="ok")
+def test_views_guard_avatar_and_media_while_allowing_remote_authenticated_ha_user(tmp_path: Path) -> None:
+    coord = QuizRoomsCoordinator(
+        None,
+        builtin_packs_dir=BUILTIN_PACKS_DIR,
+        custom_packs_dir=tmp_path / "custom",
+        frontend_dir=FRONTEND_DIR,
+    )
+    avatar_view = QuizRoomsAvatarView(coord)
+    media_view = QuizRoomsMediaView(coord)
+    play_view = QuizRoomsPlayView(coord)
+    pack = coord.pack_registry.get_pack("countries_flags")
+    assert pack is not None
+    sample_mid = pack.questions[0].media_id
+    assert sample_mid is not None
 
     async def run() -> None:
-        # Unauthenticated public request to /quizrooms/avatar/... must be stealth-redirected by middleware
-        blocked = await middleware(
-            FakeRequest(path="/quizrooms/avatar/preset/fox", remote="203.0.113.5"), ok_handler
+        # Unauthenticated public request to /quizrooms/avatar/... and /quizrooms/media/... must stealth-redirect
+        blocked_avatar = await avatar_view.get(
+            FakeRequest(path="/quizrooms/avatar/preset/fox", remote="203.0.113.5"),
+            "preset",
+            "fox",
         )
-        assert blocked.status == 302
-        assert blocked.headers.get("Location") == "/"
+        assert blocked_avatar.status == 302
+        assert blocked_avatar.headers.get("Location") == "/"
 
-        # Authenticated remote HA Admin on /quizrooms/media/... and /quizrooms/avatar/... is allowed
+        blocked_media = await media_view.get(
+            FakeRequest(path=f"/quizrooms/media/{sample_mid}", remote="203.0.113.5"),
+            sample_mid,
+        )
+        assert blocked_media.status == 302
+        assert blocked_media.headers.get("Location") == "/"
+
+        # Authenticated remote HA user (populated by HA's own auth middleware before views run)
+        # is allowed on /quizrooms/media/... and /quizrooms/avatar/...
         admin = SimpleNamespace(is_admin=True)
-        ok_media = await middleware(
-            FakeRequest(path="/quizrooms/media/abcdef1234567890abcdef12", remote="203.0.113.5", hass_user=admin),
-            ok_handler,
+        ok_media = await media_view.get(
+            FakeRequest(path=f"/quizrooms/media/{sample_mid}", remote="203.0.113.5", hass_user=admin),
+            sample_mid,
         )
         assert ok_media.status == 200
-        ok_avatar = await middleware(
+        ok_avatar = await avatar_view.get(
             FakeRequest(path="/quizrooms/avatar/preset/fox", remote="203.0.113.5", hass_user=admin),
-            ok_handler,
+            "preset",
+            "fox",
         )
         assert ok_avatar.status == 200
 
-        # Authenticated remote HA user still redirected on /quizrooms/play when allow_external_access=False
-        blocked_play = await middleware(
-            FakeRequest(path="/quizrooms/play", remote="203.0.113.5", hass_user=admin), ok_handler
+        # Authenticated remote HA user is still redirected on /quizrooms/play when allow_external_access=False
+        blocked_play = await play_view.get(
+            FakeRequest(path="/quizrooms/play", remote="203.0.113.5", hass_user=admin)
         )
         assert blocked_play.status == 302
         assert blocked_play.headers.get("Location") == "/"

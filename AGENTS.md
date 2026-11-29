@@ -25,8 +25,8 @@ Read these docs before making architectural changes:
 2. **Strict Home Assistant Non-Blocking Async I/O:**
    - Never call blocking filesystem I/O (`open`, `read_text`, `read_bytes`, `write_text`, `write_bytes`, `iterdir`, `rglob`, `glob`, `mkdir`, `rmtree`) directly inside any `async def` in `custom_components/quizrooms/`.
    - Always offload disk operations via `await coordinator.async_run_in_executor(...)`.
-3. **Frozen `hass.http.app.middlewares` Safety:**
-   - Home Assistant freezes `app.middlewares` once HTTP starts. Always check `app.frozen` / `middlewares.frozen` before inserting middleware, and enforce `_check_network_guard(...)` directly inside every unauthenticated `HomeAssistantView`.
+3. **View-Level `NetworkGuard` Enforcement (Never Mutate `hass.http.app.middlewares`):**
+   - Never insert middleware into `hass.http.app.middlewares` (inserting before Home Assistant's auth middleware breaks `request["hass_user"]` exemptions on `/media` and `/avatar` and risks frozen-list errors). Enforce `_check_network_guard(...)` directly inside every unauthenticated `HomeAssistantView` (with `QuizRoomsCatchAllView` guarding all unknown `/quizrooms/*` paths).
 4. **Security, Sandboxing & LAN-Only Stage Kill Switch:**
    - Keep `NetworkGuard` fail-closed for external/public IPs, untrusted `X-Forwarded-For`, Cloudflare Tunnel (`CF-Connecting-IP`), and Nabu Casa (`X-Hass-Source`).
    - Preserve WebSocket `Origin` (CSWSH) checks, per-socket `session_token` binding, public player ID redaction (`plr_<12-hex>`), private-room TV follow protection, and bounded custom avatar upload checks.

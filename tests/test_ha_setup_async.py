@@ -116,11 +116,12 @@ def test_setup_entry_handles_frozen_app_and_offloads_all_file_io(tmp_path: Path)
     entry = _FakeEntry()
 
     async def run() -> None:
-        # 1. async_setup_entry must NOT raise RuntimeError("Cannot modify frozen list.")
+        # 1. async_setup_entry must NEVER mutate hass.http.app.middlewares (neither frozen nor unfrozen)
         #    and MUST load packs via async_add_executor_job.
         ok = await async_setup_entry(hass, entry)
         assert ok is True
         assert DOMAIN in hass.data
+        assert list(hass.http.app.middlewares) == []
         assert len(hass.executor_calls) >= 1
 
         coord = hass.data[DOMAIN]["coordinator"]

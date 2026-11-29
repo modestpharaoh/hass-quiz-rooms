@@ -43,7 +43,6 @@ from .const import (
 )
 from .coordinator import QuizRoomsCoordinator
 from .engine import EngineError
-from .network_guard import create_network_guard_middleware
 from .stage_effects import StageEffectError
 from .tv_launcher import TVLaunchError, async_open_tv_dashboard_on_player
 from .views import register_views
@@ -155,25 +154,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     domain_data["coordinator"] = coordinator
     domain_data["entry_id"] = entry.entry_id
 
-    # Attach aiohttp middleware only if app is not yet frozen (HA freezes hass.http.app
-    # once HTTP starts; all unauthenticated QuizRooms views also enforce NetworkGuard directly).
-    if not domain_data.get("middleware_registered"):
-        app = getattr(getattr(hass, "http", None), "app", None)
-        middlewares = getattr(app, "middlewares", None)
-        is_frozen = bool(getattr(app, "frozen", False) or getattr(middlewares, "frozen", False))
-        if middlewares is not None and not is_frozen:
-            middleware = create_network_guard_middleware(
-                lambda: hass.data.get(DOMAIN, {}).get("coordinator")
-            )
-            try:
-                middlewares.insert(0, middleware)
-                domain_data["middleware_registered"] = True
-            except RuntimeError:
-                _LOGGER.debug(
-                    "hass.http.app.middlewares is frozen; relying on view-level NetworkGuard enforcement."
-                )
-
-    # Register HTTP views & WebSocket endpoint once (views dynamically resolve live coordinator)
+    # Register HTTP views & WebSocket endpoint once (views dynamically resolve live coordinator
+    # and enforce NetworkGuard / HA auth directly after Home Assistant's own auth middleware).
     if not domain_data.get("views_registered"):
         register_views(hass, coordinator)
         domain_data["views_registered"] = True

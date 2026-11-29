@@ -5,21 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import ipaddress
 import logging
-from typing import Any, Awaitable, Callable, Iterable, Sequence
-
-from .const import (
-    URL_ADMIN_PANEL_JS,
-    URL_API_ADMIN,
-    URL_API_PUBLIC,
-    URL_ASSETS,
-    URL_AVATAR,
-    URL_MEDIA,
-    URL_PLAY,
-    URL_PREFIX,
-    URL_SIDEBAR_ICON_JS,
-    URL_TV,
-    URL_WS,
-)
+from typing import Any, Iterable, Sequence
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -36,17 +22,6 @@ DEFAULT_LOCAL_NETWORKS: tuple[IPNetwork, ...] = (
     ipaddress.ip_network("::1/128"),
     ipaddress.ip_network("fc00::/7"),
     ipaddress.ip_network("fe80::/10"),
-)
-
-# Unauthenticated QuizRooms prefixes guarded by network_guard
-GUARDED_PATH_PREFIXES: tuple[str, ...] = (
-    URL_PLAY,
-    URL_TV,
-    URL_WS,
-    URL_MEDIA,
-    URL_AVATAR,
-    URL_ASSETS,
-    URL_API_PUBLIC,
 )
 
 
@@ -312,19 +287,6 @@ class NetworkGuard:
             return AccessDecision(True, str(resolved), "local_network_allowed")
         return AccessDecision(False, str(resolved), "ip_not_allowed")
 
-    def should_guard_path(self, path: str) -> bool:
-        """Return True if path is an unauthenticated QuizRooms route or unknown /quizrooms/* subpath."""
-        if path in (URL_ADMIN_PANEL_JS, URL_SIDEBAR_ICON_JS, URL_PREFIX):
-            return False
-        if path == URL_API_ADMIN or path.startswith(f"{URL_API_ADMIN}/"):
-            return False
-        if path.startswith(f"{URL_PREFIX}/"):
-            return True
-        return any(
-            path == prefix or path.startswith(f"{prefix}/")
-            for prefix in GUARDED_PATH_PREFIXES
-        )
-
 
 def build_stealth_redirect_response() -> Any:
     """Return a generic 302 redirect to '/' (HA Lovelace or Login) with zero QuizRooms fingerprint."""
@@ -349,40 +311,3 @@ def build_forbidden_response(request: Any, decision: AccessDecision) -> Any:
     so external browsers land on Lovelace (or HA Login) and scanners cannot fingerprint QuizRooms.
     """
     return build_stealth_redirect_response()
-
-
-def create_network_guard_middleware(
-    guard_or_getter: NetworkGuard | Callable[[], Any],
-) -> Callable[[Any, Callable[[Any], Awaitable[Any]]], Awaitable[Any]]:
-    """Create an aiohttp middleware enforcing NetworkGuard on all unauthenticated endpoints."""
-    from aiohttp import web
-
-    @web.middleware
-    async def quizrooms_network_guard_middleware(
-        request: web.Request,
-        handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
-    ) -> web.StreamResponse:
-        if callable(guard_or_getter):
-            resolved = guard_or_getter()
-            guard = getattr(resolved, "network_guard", resolved)
-        else:
-            guard = guard_or_getter
-
-        if guard is not None and guard.should_guard_path(request.path):
-            # Permit authenticated HA users on /media and /avatar so remote Admin Panel renders covers/avatars
-            if request.get("hass_user") is not None and (
-                request.path.startswith(f"{URL_MEDIA}/") or request.path.startswith(f"{URL_AVATAR}/")
-            ):
-                return await handler(request)
-            decision = guard.evaluate_request(request)
-            if not decision.allowed:
-                _LOGGER.warning(
-                    "Blocked external QuizRooms request to %s from %s (%s)",
-                    request.path,
-                    decision.client_ip,
-                    decision.reason,
-                )
-                return build_forbidden_response(request, decision)
-        return await handler(request)
-
-    return quizrooms_network_guard_middleware
