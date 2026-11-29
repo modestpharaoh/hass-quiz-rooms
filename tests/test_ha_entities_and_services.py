@@ -643,12 +643,28 @@ def test_admin_only_services_reject_non_admin_users(tmp_path: Path) -> None:
         # Admin user and internal automations (user_id=None) succeed
         await hass.services.invoke(SERVICE_SET_ACCESS_OVERRIDE, {"mode": "clear"}, context=admin_ctx)
         assert coord.get_availability().open is True
-        created = await hass.services.invoke(
+        pub_created = await hass.services.invoke(
             SERVICE_CREATE_ROOM,
-            {"pack_ids": ["general_knowledge_en"]},
+            {"pack_ids": ["general_knowledge_en"], "visibility": "public"},
             context=SimpleNamespace(user_id=None),
         )
-        assert created["room_code"]
+        priv_created = await hass.services.invoke(
+            SERVICE_CREATE_ROOM,
+            {"pack_ids": ["general_knowledge_en"], "visibility": "private"},
+            context=admin_ctx,
+        )
+        assert pub_created["room_code"] and priv_created["room_code"]
+
+        # Privacy check: non-admin get_active_rooms sees only public rooms (never private join codes),
+        # whereas admin and automation contexts see both public and private rooms.
+        kid_rooms = await hass.services.invoke(SERVICE_GET_ACTIVE_ROOMS, {}, context=kid_ctx)
+        assert kid_rooms["room_codes"] == [pub_created["room_code"]]
+        admin_rooms = await hass.services.invoke(SERVICE_GET_ACTIVE_ROOMS, {}, context=admin_ctx)
+        assert set(admin_rooms["room_codes"]) == {pub_created["room_code"], priv_created["room_code"]}
+        auto_rooms = await hass.services.invoke(
+            SERVICE_GET_ACTIVE_ROOMS, {}, context=SimpleNamespace(user_id=None)
+        )
+        assert set(auto_rooms["room_codes"]) == {pub_created["room_code"], priv_created["room_code"]}
 
         assert await async_unload_entry(hass, entry) is True
         assert hass.services.admin_services == set()

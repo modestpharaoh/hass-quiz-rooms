@@ -339,3 +339,71 @@ def test_tv_live_overview_updates_and_follow_mode(tmp_path: Path) -> None:
         await async_unload_entry(hass, entry)
 
     asyncio.run(run())
+
+
+def test_reload_and_unload_free_old_coordinator_and_disable_views(tmp_path: Path) -> None:
+    """Verify router views hold zero strong ref to unloaded coordinator (GC-freed) and disable routes on unload."""
+    import gc
+    import json
+    from types import SimpleNamespace
+    import weakref
+    from custom_components.quizrooms.views import QuizRoomsAdminStateView
+
+    hass = _FakeHass(tmp_path)
+    entry = _FakeEntry()
+
+    async def run() -> None:
+        assert await async_setup_entry(hass, entry) is True
+        coord1 = hass.data[DOMAIN]["coordinator"]
+        ref1 = weakref.ref(coord1)
+        del coord1
+
+        play_view = next(v for v in hass.registered_views if isinstance(v, QuizRoomsPlayView))
+        boot_view = next(v for v in hass.registered_views if isinstance(v, QuizRoomsPublicBootstrapView))
+        admin_view = next(v for v in hass.registered_views if isinstance(v, QuizRoomsAdminStateView))
+
+        # Active while loaded
+        assert (await play_view.get(FakeRequest(path="/quizrooms/play", remote="192.168.1.25"))).status == 200
+
+        # Unload entry -> old coordinator is 100% garbage-collected despite views staying in hass.http!
+        assert await async_unload_entry(hass, entry) is True
+        await asyncio.sleep(0)
+        gc.collect()
+        assert ref1() is None
+
+        # While unloaded: public routes stealth-redirect (302 -> /), non-admin gets 403, admin gets 503
+        unloaded_play = await play_view.get(FakeRequest(path="/quizrooms/play", remote="192.168.1.25"))
+        assert unloaded_play.status == 302
+        assert unloaded_play.headers.get("Location") == "/"
+
+        unloaded_boot = await boot_view.get(FakeRequest(path="/quizrooms/api/public/bootstrap", remote="192.168.1.25"))
+        assert unloaded_boot.status == 302
+
+        non_admin_resp = await admin_view.get(
+            FakeRequest(
+                path="/quizrooms/api/admin/state",
+                remote="192.168.1.25",
+                hass_user=SimpleNamespace(is_admin=False),
+            )
+        )
+        assert non_admin_resp.status == 403
+
+        admin_unloaded = await admin_view.get(
+            FakeRequest(
+                path="/quizrooms/api/admin/state",
+                remote="192.168.1.25",
+                hass_user=SimpleNamespace(is_admin=True),
+            )
+        )
+        assert admin_unloaded.status == 503
+        assert json.loads(admin_unloaded.text or "{}")["error"] == "integration_not_loaded"
+
+        # Reload entry -> exact same registered views seamlessly bind to the new coordinator!
+        assert await async_setup_entry(hass, entry) is True
+        assert len(hass.registered_views) == 23  # views registered only once
+        reloaded_boot = await boot_view.get(FakeRequest(path="/quizrooms/api/public/bootstrap", remote="192.168.1.25"))
+        assert reloaded_boot.status == 200
+
+        assert await async_unload_entry(hass, entry) is True
+
+    asyncio.run(run())

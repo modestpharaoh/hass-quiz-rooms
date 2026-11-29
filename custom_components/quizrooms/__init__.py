@@ -271,6 +271,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             raise HomeAssistantError(err.message) from err
 
     async def handle_get_active_rooms(call: ServiceCall) -> dict[str, Any]:
+        is_caller_admin = True
+        ctx = getattr(call, "context", None)
+        user_id = getattr(ctx, "user_id", None) if ctx is not None else None
+        if user_id is not None:
+            auth = getattr(hass, "auth", None)
+            user = await auth.async_get_user(user_id) if (auth is not None and hasattr(auth, "async_get_user")) else None
+            is_caller_admin = bool(user is not None and getattr(user, "is_admin", False))
+
         status_filter = str(call.data.get("status") or "all").strip().lower()
         vis_filter = str(call.data.get("visibility") or "all").strip().lower()
         kids_filter = call.data.get("kids_mode")
@@ -280,8 +288,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             if coordinator.tv_state.mode == TV_MODE_FOLLOW
             else None
         )
+        all_admin_rooms = coordinator.engine.serialize_admin_rooms()
+        private_codes = {r["code"] for r in all_admin_rooms if r.get("visibility") != "public"}
         rooms_out: list[dict[str, Any]] = []
-        for r in coordinator.engine.serialize_admin_rooms():
+        for r in all_admin_rooms:
+            if not is_caller_admin and r.get("visibility") != "public":
+                continue
             if status_filter != "all" and r.get("status") != status_filter:
                 continue
             if vis_filter != "all" and r.get("visibility") != vis_filter:
@@ -292,12 +304,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             entry_dict["stage_active"] = bool(armed_code and r.get("code") == armed_code)
             entry_dict["is_tv_followed"] = bool(tv_followed_code and r.get("code") == tv_followed_code)
             rooms_out.append(entry_dict)
+
+        tv_dict = coordinator.serialize_tv_state()
+        visible_armed_code = armed_code
+        if not is_caller_admin:
+            if visible_armed_code in private_codes:
+                visible_armed_code = None
+                tv_dict["stage_room_code"] = None
+            if tv_dict.get("room_code") in private_codes:
+                tv_dict["room_code"] = None
+
         return {
             "active_count": len(rooms_out),
             "max_rooms": coordinator.engine.max_rooms,
             "room_codes": [r["code"] for r in rooms_out],
-            "stage_room_code": armed_code,
-            "tv": coordinator.serialize_tv_state(),
+            "stage_room_code": visible_armed_code,
+            "tv": tv_dict,
             "rooms": rooms_out,
         }
 
