@@ -6,6 +6,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.5.0] - 2026-11-28
+
+Global Access Control & Weekly Parental Scheduling, Kids Daily Playtime Budget, 36 Native Home Assistant Entities & 8 Streamlined Actions, Explicit Admin-Armed Stage Rooms, and Pack Metadata UI Polish.
+
+### Added
+- **Global Access Control, Weekly Schedule & Kids Screen-Time Governance (`access_schedule.py`, `coordinator.py`, `admin-panel.js`):**
+  - Global master switch (`switch.quizrooms_enabled`) + persistent Admin header Open/Closed toggle, built-in Monday–Sunday timetable (up to 3 windows/day + one-click presets), and optional native Home Assistant `schedule.*` helper linkage.
+  - Kids daily active-playtime budget (`number.quizrooms_daily_time_limit`, `Store`-persisted across HA restarts with midnight reset, paused-game freeze, and `kids_only` scope isolation) plus one-tap parent overrides (`+15/+30/+60m Bonus`, timed locks, daily reset).
+  - Graceful **`finish_current_game`** vs. **`close_immediately`** closing policies, optional **`kids_only`** lockdown scope, bilingual Closed Screens on `/quizrooms/play` and `/quizrooms/tv` with `1 Hz` reopen countdown & live WS auto-wake, and LAN-only `quizrooms_availability_changed` / `quizrooms_closing_soon` events.
+- **36 Native Home Assistant Entities & 8 Streamlined Actions (`__init__.py`, `services.yaml`, entity platforms):**
+  - Expanded the single `QuizRooms` Service Device to **36 native entities** across `switch`, `select`, `number`, `sensor`, `binary_sensor`, and `button` covering access/schedule governance, stage controls, TV follow/theme, and diagnostics.
+  - Replaced legacy duplicate services (`tv_set_mode`, `pause_room`, `close_room`, `reload_packs`) with **8 unified actions**: `control_room`, `open_tv_dashboard`, `trigger_stage_cue`, `get_active_rooms` (`SupportsResponse.ONLY`), `get_packs` (`SupportsResponse.ONLY`), `create_room` (`SupportsResponse.OPTIONAL`), `set_day_schedule`, and `set_access_override`.
+- **Explicit Admin-Armed Stage Room, Scoped TV Follow & Auto-Return (`coordinator.py`, `stage_effects.py`, `admin-panel.js`, `tv.js`):**
+  - Replaced `only_tv_followed_room` with explicit per-room HA Admin Stage arming (`stage_room_code`), refusing public TV follow of non-staged rooms (`403 Forbidden`), with configurable TV Overview lock, suspend-on-Overview, and auto-return countdown (`5–300s`).
+
+### Improved
+- **Pack Metadata Tags, Early Learner Age Filters & Wide Create Room Picker (`play.js`, `play.css`, `tv.js`, `admin-panel.js`, `engine.py`):**
+  - Surfaced localized `Ages X–Y` / `أعمار X–Y`, `category`, `choice_style`, and `description` tags across Create Room, Admin Packs, TV Idle Gallery, and live room cards, with dynamic Early Learner Age sub-filter pills.
+  - Expanded Create New Room into a wide responsive 2-column pack grid (`>= 680px`) and standardized uniform collapsed pack card heights in the Admin Panel.
+
+### Security & Fixed
+- **Lockdown Enforcement, OptionsFlow Preservation & Lifecycle Hardening (`config_flow.py`, `coordinator.py`, `views.py`, `play.js`, `tv.js`):**
+  - Enforced server-side `423 Locked` / WS `quizrooms_closed` guards across public HTTP/WS routes (blocking `kids_only` bypasses via default alphabetical pack fallback, partial/string `pack_ids`, and `tv_set_mode` follow), preserved `CONF_ACCESS_SCHEDULE` across `QuizRoomsOptionsFlow` network saves, serialized schedule transitions via `asyncio.Lock`, and cleaned up all frontend intervals/timeouts on `pagehide` with BFCache `pageshow` recovery (`84` offline tests).
+
+---
+
 ## [1.1.0] - 2026-11-25
 
 Early Learner Mode (24 bilingual visual packs, 1,235 questions), Smart TV & low-end mobile performance optimizations, independent Stage Q&A speech, and external-access stealth & security hardening.

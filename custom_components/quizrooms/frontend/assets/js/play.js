@@ -14,6 +14,9 @@
     packs: [],
     avatars: [],
     lobby: { rooms: [], active_rooms: 0, max_rooms: 5, can_create_room: true, taken_presets: [] },
+    availability: null,
+    availTimer: null,
+    lastClosedSig: "",
     room: null,
     sessionToken: loadStr(LS_SESSION) || makeToken(),
     nickname: loadStr(LS_NICK) || "",
@@ -49,6 +52,7 @@
     showCreateModal: false,
     showAvatarModal: false,
     createPackFilter: "all",
+    createAgeFilter: "all",
     createPackSearch: "",
     createSelectedPacks: new Set(),
     packsLoaded: false,
@@ -92,6 +96,27 @@
     const cls = d === "easy" ? "badge-lobby" : d === "hard" ? "badge-paused" : "badge-live";
     const label = d.charAt(0).toUpperCase() + d.slice(1);
     return `<span class="badge ${cls}">${esc(prefix + label)}</span>`;
+  }
+
+  function ageBadgeHtml(ageRange, rtl = false, compact = false) {
+    const clean = String(ageRange || "").trim();
+    if (!clean) return "";
+    const pretty = clean.replace(/-/g, "–");
+    const label = rtl ? `أعمار ${pretty}` : `Ages ${pretty}`;
+    const style = compact ? ` style="font-size:0.68rem;padding:2px 7px;"` : "";
+    return `<span class="badge badge-age"${style}>${esc(label)}</span>`;
+  }
+
+  function ageBadgesListHtml(ageRanges, rtl = false) {
+    if (!Array.isArray(ageRanges) || !ageRanges.length) return "";
+    return ageRanges.map((a) => ageBadgeHtml(a, rtl, false)).join("");
+  }
+
+  function categoryBadgeHtml(category, compact = false) {
+    const clean = String(category || "").trim();
+    if (!clean || clean.toLowerCase() === "general") return "";
+    const style = compact ? ` style="font-size:0.68rem;padding:2px 7px;"` : "";
+    return `<span class="badge badge-cat"${style}>${esc(clean)}</span>`;
   }
 
   function esc(str) {
@@ -472,6 +497,7 @@
       const data = await resp.json();
       if (data.lan_base_url) state.lanBaseUrl = data.lan_base_url;
       if (data.lobby) state.lobby = data.lobby;
+      if (data.availability) applyAvailability(data.availability, { fromPoll: true });
       if (Array.isArray(data.avatars)) {
         state.avatars = data.avatars;
         ensureAvailableAvatar();
@@ -481,13 +507,185 @@
         state.packsLoaded = true;
         state.packsError = "";
       }
-      if (!state.room) render();
+      if (!state.room || isFullyClosed()) render();
       if (state.showCreateModal) renderModalPackList();
       if (state.showAvatarModal) renderAvatarModalGrid();
     } catch (err) {
       state.packsError = "Unable to load trivia packs. Tap Retry.";
       if (state.showCreateModal) renderModalPackList();
     }
+  }
+
+  function isFullyClosed() {
+    const a = state.availability;
+    return Boolean(a && a.state_detail === "closed" && a.lockdown_scope !== "kids_only");
+  }
+
+  function formatCountdownHMS(ms) {
+    const totalSec = Math.max(0, Math.ceil(ms / 1000));
+    const hrs = Math.floor(totalSec / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    const pad = (n) => String(n).padStart(2, "0");
+    return hrs > 0 ? `${pad(hrs)}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
+  }
+
+  function formatReopenTime(ms) {
+    if (!ms) return "";
+    try {
+      const dt = new Date(ms);
+      return dt.toLocaleString(undefined, {
+        weekday: "short",
+        hour: "numeric",
+        minute: "2-digit",
+      });
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function closedReasonText(avail) {
+    if (!avail) return "QuizRooms is closed right now";
+    if (avail.reason === "manual_disabled") return "Paused by Parent / Admin · متوقف مؤقتاً";
+    if (avail.reason === "daily_limit_reached") {
+      return `Daily Playtime Limit Reached (${avail.daily_minutes_used}/${avail.daily_limit_minutes} min) · انتهى وقت اللعب اليومي`;
+    }
+    if (avail.reason === "override_closed") return "Temporarily Paused · إيقاف مؤقت";
+    return "Outside Play Hours · خارج أوقات اللعب";
+  }
+
+  function stopAvailTimer() {
+    if (state.availTimer) {
+      clearInterval(state.availTimer);
+      state.availTimer = null;
+    }
+  }
+
+  function updateAvailabilityBanner() {
+    const banner = document.getElementById("availability-banner");
+    if (!banner) return;
+    const a = state.availability;
+    if (!a) {
+      banner.classList.add("hidden");
+      banner.innerHTML = "";
+      return;
+    }
+    if (a.state_detail === "closing_soon" && a.next_close_at_ms) {
+      const remMs = Math.max(0, a.next_close_at_ms - (Date.now() + state.serverOffsetMs));
+      banner.className = "avail-banner warn";
+      banner.innerHTML = `<span>⏳ Closing in <strong class="mono" id="avail-banner-cd">${formatCountdownHMS(remMs)}</strong> — wrap up your game soon!</span>`;
+      return;
+    }
+    if (a.state_detail === "grace_finishing") {
+      banner.className = "avail-banner closing";
+      banner.innerHTML = `<span>🌙 Playtime ended — finishing current game (no new games can start)</span>`;
+      return;
+    }
+    if (a.state_detail === "closed" && a.lockdown_scope === "kids_only") {
+      const when = a.next_open_at_ms ? ` · Opens ${esc(formatReopenTime(a.next_open_at_ms))}` : "";
+      banner.className = "avail-banner info";
+      banner.innerHTML = `<span>🧸 Kids / Early Learner Mode is currently closed${when} (General trivia remains open)</span>`;
+      return;
+    }
+    banner.classList.add("hidden");
+    banner.innerHTML = "";
+  }
+
+  function startAvailTimerIfNeeded() {
+    stopAvailTimer();
+    const a = state.availability;
+    if (!a) return;
+    const needsTick =
+      (a.state_detail === "closing_soon" && a.next_close_at_ms) ||
+      (isFullyClosed() && a.next_open_at_ms);
+    if (!needsTick) return;
+    state.availTimer = setInterval(() => {
+      const cur = state.availability;
+      if (!cur) {
+        stopAvailTimer();
+        return;
+      }
+      const nowServer = Date.now() + state.serverOffsetMs;
+      const bannerCd = document.getElementById("avail-banner-cd");
+      if (bannerCd && cur.next_close_at_ms) {
+        bannerCd.textContent = formatCountdownHMS(cur.next_close_at_ms - nowServer);
+      }
+      const reopenCd = document.getElementById("closed-reopen-cd");
+      if (reopenCd && cur.next_open_at_ms) {
+        reopenCd.textContent = formatCountdownHMS(cur.next_open_at_ms - nowServer);
+      }
+    }, 1000);
+  }
+
+  function applyAvailability(avail, opts = {}) {
+    if (!avail || typeof avail !== "object") return;
+    const wasClosed = isFullyClosed();
+    if (avail.server_time_ms) {
+      state.serverOffsetMs = avail.server_time_ms - Date.now();
+    }
+    state.availability = avail;
+    const nowClosed = isFullyClosed();
+    if (nowClosed) {
+      if (state.showCreateModal || state.showAvatarModal) {
+        state.showCreateModal = false;
+        state.showAvatarModal = false;
+        closeModal();
+      }
+      if (state.room) {
+        state.room = null;
+        state.activeRoomCode = "";
+        saveStr(LS_ACTIVE_ROOM, "");
+        stopTimerLoop();
+      }
+    } else if (wasClosed && !opts.fromPoll) {
+      showToast("QuizRooms is now open! Let's play!");
+    }
+    updateAvailabilityBanner();
+    startAvailTimerIfNeeded();
+  }
+
+  function renderClosedScreen(root) {
+    const a = state.availability || {};
+    const sig = `${a.reason || ""}|${a.next_open_at_ms || ""}|${a.custom_closed_message || ""}|${a.daily_minutes_used || 0}/${a.daily_limit_minutes || 0}|${JSON.stringify(a.today_windows || [])}`;
+    if (state.renderedScreenKey === "closed" && state.lastClosedSig === sig) {
+      return;
+    }
+    state.renderedScreenKey = "closed";
+    state.lastClosedSig = sig;
+    stopTimerLoop();
+
+    const remMs = a.next_open_at_ms ? Math.max(0, a.next_open_at_ms - (Date.now() + state.serverOffsetMs)) : 0;
+    const reopenWhen = formatReopenTime(a.next_open_at_ms);
+    const todayWins = Array.isArray(a.today_windows) ? a.today_windows : [];
+
+    root.innerHTML = `
+      <section id="closed-screen" class="studio-card closed-screen animate-in" aria-live="polite">
+        <div class="closed-emblem" aria-hidden="true">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="56" height="56">
+            <path d="M44 38.5A18 18 0 0 1 25.5 20a18.2 18.2 0 0 1 1.6-7.5A19 19 0 1 0 51.5 36.9 18.2 18.2 0 0 1 44 38.5Z" fill="#FBBF24" stroke="#F59E0B" stroke-width="2.5" stroke-linejoin="round"/>
+            <circle cx="45" cy="17" r="2.6" fill="#2DD4BF"/>
+            <circle cx="52" cy="24" r="1.8" fill="#FDE68A"/>
+          </svg>
+        </div>
+        <h2 class="closed-title-en">QuizRooms is Closed for Now</h2>
+        <p class="closed-title-ar" dir="rtl">كويز رومز مغلق حالياً</p>
+        <div class="closed-reason-pill">${esc(closedReasonText(a))}</div>
+        ${a.custom_closed_message ? `<div class="closed-custom-msg" dir="auto">${esc(a.custom_closed_message)}</div>` : ""}
+        ${a.next_open_at_ms ? `
+          <div class="closed-reopen-card">
+            <span class="closed-reopen-label">Reopens Next · يفتح مجدداً</span>
+            <span class="closed-reopen-when">${esc(reopenWhen)}</span>
+            <span id="closed-reopen-cd" class="closed-reopen-countdown">${formatCountdownHMS(remMs)}</span>
+          </div>` : ""}
+        ${todayWins.length ? `
+          <div class="closed-hours-strip">
+            <span>Today's Hours:</span>
+            ${todayWins.map((w) => `<span class="closed-hours-chip">${esc(w.start)} – ${esc(w.end)}</span>`).join("")}
+          </div>` : ""}
+        <p style="margin:4px 0 0;font-size:0.84rem;color:var(--text-muted);">This screen updates automatically as soon as QuizRooms reopens.</p>
+      </section>
+    `;
+    startAvailTimerIfNeeded();
   }
 
   function handleWSMessage(msg) {
@@ -500,6 +698,7 @@
         }
         if (msg.lan_base_url) state.lanBaseUrl = msg.lan_base_url;
         if (msg.lobby) state.lobby = msg.lobby;
+        if (msg.availability) applyAvailability(msg.availability, { fromPoll: true });
         if (Array.isArray(msg.avatars)) {
           state.avatars = msg.avatars;
           ensureAvailableAvatar();
@@ -509,14 +708,26 @@
           state.packsLoaded = true;
           state.packsError = "";
         }
-        if (!state.room) render();
+        if (!state.room || isFullyClosed()) render();
         if (state.showCreateModal) renderModalPackList();
         if (state.showAvatarModal) renderAvatarModalGrid();
+        break;
+
+      case "availability_update":
+        if (msg.lobby) state.lobby = msg.lobby;
+        if (Array.isArray(msg.packs)) {
+          state.packs = msg.packs;
+          state.packsLoaded = true;
+          state.packsError = "";
+        }
+        if (msg.availability) applyAvailability(msg.availability);
+        render();
         break;
 
       case "lobby_update": {
         const packsUpdated = Array.isArray(msg.packs);
         if (msg.lobby) state.lobby = msg.lobby;
+        if (msg.availability) applyAvailability(msg.availability, { fromPoll: true });
         if (Array.isArray(msg.avatars)) {
           state.avatars = msg.avatars;
           ensureAvailableAvatar();
@@ -602,6 +813,10 @@
 
       case "error":
         state.kidsSubmitBusy = false;
+        if (msg.availability) {
+          applyAvailability(msg.availability);
+          if (isFullyClosed()) render();
+        }
         if (msg.code === "room_not_found" && !state.room && state.activeRoomCode) {
           // Stale saved room from an earlier session; silently fall back to open lobby
           setHostToken(state.activeRoomCode, "");
@@ -836,6 +1051,10 @@
 
     function render() {
       const root = document.getElementById("app-root");
+      if (isFullyClosed()) {
+        renderClosedScreen(root);
+        return;
+      }
       if (!state.room) {
         renderOpenLobby(root);
       } else if (state.room.phase === "lobby") {
@@ -882,6 +1101,7 @@
                   <span class="badge ${statusClass}">${esc(statusText)}</span>
                   <span class="badge">${r.player_count} player${r.player_count === 1 ? "" : "s"}</span>
                   ${r.kids_mode ? `<span class="badge badge-lobby">🧸 Early Learner</span>` : ""}
+                  ${ageBadgesListHtml(r.age_ranges, r.rtl)}
                   ${diffBadgeHtml(r.difficulty)}
                   ${r.unique_answers_only ? `<span class="badge badge-accent">Unique Answers</span>` : ""}
                 </div>
@@ -1150,6 +1370,7 @@
           <span class="pack-selected-chip animate-in" dir="${p.rtl ? "rtl" : "auto"}">
             ${p.cover_url ? `<img src="${esc(p.cover_url)}" alt="" width="18" height="18" decoding="async" />` : ""}
             <span class="pack-selected-chip-title" title="${esc(p.title)}">${esc(p.title)}</span>
+            ${p.age_range ? `<span class="badge badge-age" style="font-size:0.66rem;padding:1px 6px;">${esc(String(p.age_range).replace(/-/g, "–"))}</span>` : ""}
             <button type="button" class="pack-selected-chip-remove" data-unselect-pack="${esc(p.pack_id)}" aria-label="Remove ${esc(p.title)}">×</button>
           </span>`
           )
@@ -1163,10 +1384,13 @@
       if (!isLanguagePackFilter(filter)) return;
       clearTimeout(packSearchDebounceTimer);
 
-      // Keep Kids packs isolated from adult EN/AR random picks
+      // Keep Kids packs isolated from adult EN/AR random picks; honor active age sub-filter
+      const ageFilter = state.createAgeFilter || "all";
       const langPacks =
         filter === "kids"
-          ? state.packs.filter((p) => p.audience === "kids")
+          ? state.packs.filter(
+              (p) => p.audience === "kids" && (ageFilter === "all" || String(p.age_range || "").trim() === ageFilter)
+            )
           : state.packs.filter(
               (p) => String(p.language || "").toLowerCase() === filter && p.audience !== "kids"
             );
@@ -1260,11 +1484,51 @@
 
       const term = (state.createPackSearch || "").trim().toLowerCase();
       const filter = state.createPackFilter || "all";
+      const ageFilter = state.createAgeFilter || "all";
+
+      // Render dynamic age sub-filter pills when viewing Early Learner packs
+      const ageBarEl = document.getElementById("cr-age-filter-bar");
+      if (ageBarEl) {
+        if (filter === "kids") {
+          const availableAges = Array.from(
+            new Set(
+              state.packs
+                .filter((p) => p.audience === "kids" && p.age_range)
+                .map((p) => String(p.age_range).trim())
+            )
+          ).sort();
+          if (availableAges.length > 1) {
+            if (ageFilter !== "all" && !availableAges.includes(ageFilter)) {
+              state.createAgeFilter = "all";
+            }
+            const curAge = state.createAgeFilter || "all";
+            ageBarEl.classList.remove("hidden");
+            ageBarEl.innerHTML =
+              `<span style="font-size:0.74rem;font-weight:800;color:var(--text-muted);">Age:</span>` +
+              `<button type="button" class="pack-age-pill ${curAge === "all" ? "active" : ""}" data-cr-age="all">All Ages</button>` +
+              availableAges
+                .map(
+                  (a) =>
+                    `<button type="button" class="pack-age-pill ${curAge === a ? "active" : ""}" data-cr-age="${esc(a)}">Ages ${esc(a.replace(/-/g, "–"))}</button>`
+                )
+                .join("");
+          } else {
+            ageBarEl.classList.add("hidden");
+            ageBarEl.innerHTML = "";
+          }
+        } else {
+          ageBarEl.classList.add("hidden");
+          ageBarEl.innerHTML = "";
+        }
+      }
+
+      const activeAge = filter === "kids" ? (state.createAgeFilter || "all") : "all";
       const filtered = state.packs.filter((p) => {
         if (filter === "open_ended") {
           if (!p.open_ended) return false;
         } else if (filter === "kids") {
           if (p.audience !== "kids") return false;
+          if (activeAge !== "all" && String(p.age_range || "").trim() !== activeAge) return false;
         } else if (filter !== "all") {
           if (String(p.language || "").toLowerCase() !== filter || p.audience === "kids") return false;
         }
@@ -1272,7 +1536,9 @@
         return (
           String(p.title || "").toLowerCase().includes(term) ||
           String(p.pack_id || "").toLowerCase().includes(term) ||
-          String(p.category || "").toLowerCase().includes(term)
+          String(p.category || "").toLowerCase().includes(term) ||
+          String(p.age_range || "").toLowerCase().includes(term) ||
+          String(p.description || "").toLowerCase().includes(term)
         );
       });
 
@@ -1294,17 +1560,19 @@
         .map((p) => {
           const checked = state.createSelectedPacks.has(p.pack_id);
           return `
-        <label class="pack-check-item ${checked ? "is-selected" : ""}" dir="${p.rtl ? "rtl" : "auto"}">
+        <label class="pack-check-item ${checked ? "is-selected" : ""}" dir="${p.rtl ? "rtl" : "auto"}" title="${esc(p.description || "")}">
           <input type="checkbox" name="pack_id" value="${esc(p.pack_id)}" ${checked ? "checked" : ""} />
           ${p.cover_url ? `<img src="${esc(p.cover_url)}" alt="" class="pack-cover-thumb" width="40" height="40" loading="lazy" decoding="async" />` : ""}
           <div style="flex:1;min-width:0;text-align:start;">
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:800;">
+            <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;font-weight:800;line-height:1.25;">
               <span>${esc(p.title)}</span>
               ${p.audience === "kids" ? `<span class="badge badge-lobby" style="font-size:0.68rem;padding:2px 7px;">🧸 Early Learner</span>` : ""}
+              ${ageBadgeHtml(p.age_range, p.rtl, true)}
               ${p.open_ended ? `<span class="badge badge-live" style="font-size:0.68rem;padding:2px 7px;">Open-Ended</span>` : ""}
             </div>
-            <div style="font-size:0.78rem;color:var(--text-muted);">
-              ${p.question_count} Qs · ${esc(p.language.toUpperCase())}${p.has_media ? " · Visual" : ""}
+            <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:4px;font-size:0.76rem;color:var(--text-muted);">
+              <span>${p.question_count} Qs · ${esc(p.language.toUpperCase())}${p.has_media ? " · Visual" : ""}</span>
+              ${categoryBadgeHtml(p.category, true)}
             </div>
           </div>
         </label>`;
@@ -1317,6 +1585,7 @@
     function openCreateModal() {
       state.showCreateModal = true;
       state.createPackFilter = "all";
+      state.createAgeFilter = "all";
       state.createPackSearch = "";
       state.createSelectedPacks = new Set();
       const modalRoot = document.getElementById("modal-root");
@@ -1332,7 +1601,7 @@
 
       modalRoot.innerHTML = `
       <div class="modal-backdrop" id="create-backdrop">
-        <div class="studio-card modal-panel animate-in" role="dialog" aria-modal="true" aria-label="Create New Room">
+        <div class="studio-card modal-panel modal-panel-wide animate-in" role="dialog" aria-modal="true" aria-label="Create New Room">
           <div class="modal-header">
             <h2>Create New Room</h2>
             <button type="button" class="btn btn-secondary btn-sm" id="close-modal-btn">Close</button>
@@ -1349,7 +1618,7 @@
                 <span class="badge" id="cr-pack-count">0 selected · ${state.packs.length} available</span>
               </div>
               <div class="pack-filter-bar">
-                <input id="cr-pack-search" type="search" class="text-input" style="padding-block:8px;font-size:0.9rem;" placeholder="Search packs by title or category…" />
+                <input id="cr-pack-search" type="search" class="text-input" style="padding-block:8px;font-size:0.9rem;" placeholder="Search packs by title, category, or age (e.g. 3-6)…" />
                 <div class="pack-filter-pills" role="group" aria-label="Filter packs by language or mode">
                   <button type="button" class="pack-filter-pill active" data-cr-filter="all">All</button>
                   <button type="button" class="pack-filter-pill" data-cr-filter="en">EN</button>
@@ -1359,6 +1628,7 @@
                   <button type="button" class="pack-filter-pill" data-cr-filter="open_ended">Open-Ended</button>
                   <button type="button" id="cr-random-packs-btn" class="pack-random-btn hidden">🎲 Random Packs</button>
                 </div>
+                <div id="cr-age-filter-bar" class="pack-age-filter-row hidden" role="group" aria-label="Filter Early Learner packs by age range"></div>
               </div>
               <div id="cr-selected-summary" class="pack-selected-summary hidden" aria-live="polite"></div>
               <div id="cr-pack-list" class="pack-checklist"></div>
@@ -1545,7 +1815,9 @@
             const id = removeBtn.getAttribute("data-unselect-pack");
             if (id) {
               state.createSelectedPacks.delete(id);
-              const cb = packListEl ? packListEl.querySelector(`input[name="pack_id"][value="${CSS.escape ? CSS.escape(id) : id.replace(/"/g, '\\"')}"]`) : null;
+              const cb = packListEl
+                ? Array.from(packListEl.querySelectorAll('input[name="pack_id"]')).find((el) => el.value === id)
+                : null;
               if (cb) {
                 cb.checked = false;
                 const row = cb.closest(".pack-check-item");
@@ -1573,6 +1845,7 @@
         btn.addEventListener("click", () => {
           clearTimeout(packSearchDebounceTimer);
           state.createPackFilter = btn.dataset.crFilter;
+          if (state.createPackFilter !== "kids") state.createAgeFilter = "all";
           modalRoot.querySelectorAll("[data-cr-filter]").forEach((b) => {
             b.classList.toggle("active", b.dataset.crFilter === state.createPackFilter);
           });
@@ -1580,6 +1853,16 @@
           renderModalPackList({ syncFromDom: false });
         });
       });
+
+      const ageFilterBar = document.getElementById("cr-age-filter-bar");
+      if (ageFilterBar) {
+        ageFilterBar.addEventListener("click", (e) => {
+          const btn = e.target.closest("[data-cr-age]");
+          if (!btn) return;
+          state.createAgeFilter = btn.dataset.crAge || "all";
+          renderModalPackList({ syncFromDom: false });
+        });
+      }
 
       const randomPacksBtn = document.getElementById("cr-random-packs-btn");
       if (randomPacksBtn) {
@@ -1869,6 +2152,7 @@
             </div>
             <div style="display:flex;flex-wrap:wrap;gap:8px;margin-block-end:14px;">
               ${room.settings.kids_mode ? `<span class="badge badge-lobby">🧸 Early Learner Mode</span>` : ""}
+              ${ageBadgesListHtml(room.settings.age_ranges, room.rtl)}
               <span class="badge">${room.settings.round_count} Rounds</span>
               <span class="badge">${room.settings.timer_seconds > 0 ? `${room.settings.timer_seconds}s Timer` : "Relaxed (No Timer)"}</span>
               ${room.settings.kids_mode
@@ -2732,8 +3016,21 @@
         }
       });
       window.addEventListener("pagehide", () => {
+        stopAvailTimer();
+        stopTimerLoop();
+        clearTimeout(toastTimer);
+        clearTimeout(packSearchDebounceTimer);
         if (hasSpeechSupport()) {
           try { window.speechSynthesis.cancel(); } catch (_) { }
+        }
+      });
+      window.addEventListener("pageshow", (e) => {
+        if (e && e.persisted) {
+          reconnectNowIfNeeded();
+          startAvailTimerIfNeeded();
+          if (state.room && state.room.phase === "question" && !state.room.paused) {
+            startTimerLoop();
+          }
         }
       });
       window.addEventListener("online", () => {

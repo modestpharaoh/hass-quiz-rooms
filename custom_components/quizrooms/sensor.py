@@ -1,15 +1,21 @@
-"""Sensor entities for active QuizRooms games and players."""
+"""Sensor entities for active QuizRooms games, players, daily playtime, schedule, and packs."""
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
-from homeassistant.components.sensor import SensorEntity, SensorStateClass
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorStateClass,
+)
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN
+from .const import AUDIENCE_KIDS, DOMAIN
 from .coordinator import QuizRoomsCoordinator, build_device_info
 
 
@@ -24,6 +30,9 @@ async def async_setup_entry(
         [
             QuizRoomsActiveGamesSensor(coordinator, entry),
             QuizRoomsActivePlayersSensor(coordinator, entry),
+            QuizRoomsDailyPlaytimeSensor(coordinator, entry),
+            QuizRoomsNextScheduleChangeSensor(coordinator, entry),
+            QuizRoomsInstalledPacksSensor(coordinator, entry),
         ]
     )
 
@@ -93,3 +102,92 @@ class QuizRoomsActivePlayersSensor(_QuizRoomsBaseSensor):
             for code, room in self._coordinator.engine.rooms.items()
         }
         return {"by_room": by_room}
+
+
+class QuizRoomsDailyPlaytimeSensor(_QuizRoomsBaseSensor):
+    """Reports active QuizRooms gameplay minutes used today."""
+
+    _attr_translation_key = "daily_playtime"
+    _attr_icon = "mdi:timer-sand"
+    _attr_device_class = SensorDeviceClass.DURATION
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _attr_native_unit_of_measurement = "min"
+
+    def __init__(self, coordinator: QuizRoomsCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator, entry)
+        self._attr_unique_id = f"{entry.entry_id}_daily_playtime"
+        self.entity_id = "sensor.quizrooms_daily_playtime"
+
+    @property
+    def native_value(self) -> int:
+        return int(self._coordinator.get_availability().daily_minutes_used)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        snap = self._coordinator.get_availability()
+        return {
+            "date": self._coordinator.access_schedule.runtime.date,
+            "limit_minutes": snap.daily_limit_minutes,
+            "bonus_minutes_today": snap.bonus_minutes_today,
+            "remaining_minutes": snap.daily_minutes_remaining,
+            "games_played_today": snap.games_played_today,
+        }
+
+
+class QuizRoomsNextScheduleChangeSensor(_QuizRoomsBaseSensor):
+    """Timestamp of the next scheduled open or close transition."""
+
+    _attr_translation_key = "next_schedule_change"
+    _attr_icon = "mdi:clock-outline"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_state_class = None
+
+    def __init__(self, coordinator: QuizRoomsCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator, entry)
+        self._attr_unique_id = f"{entry.entry_id}_next_schedule_change"
+        self.entity_id = "sensor.quizrooms_next_schedule_change"
+
+    @property
+    def native_value(self) -> datetime | None:
+        next_dt, _action = self._coordinator.get_availability().next_schedule_change
+        return next_dt
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        snap = self._coordinator.get_availability()
+        _next_dt, action = snap.next_schedule_change
+        return {
+            "next_action": action,
+            "reason": snap.reason,
+            "state_detail": snap.state_detail,
+        }
+
+
+class QuizRoomsInstalledPacksSensor(_QuizRoomsBaseSensor):
+    """Diagnostic sensor reporting installed trivia packs and total questions."""
+
+    _attr_translation_key = "installed_packs"
+    _attr_icon = "mdi:bookshelf"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator: QuizRoomsCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator, entry)
+        self._attr_unique_id = f"{entry.entry_id}_installed_packs"
+        self.entity_id = "sensor.quizrooms_installed_packs"
+
+    @property
+    def native_value(self) -> int:
+        return len(self._coordinator.pack_registry.list_packs())
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        packs = self._coordinator.pack_registry.list_packs()
+        builtin_count = sum(1 for p in packs if p.is_builtin)
+        early_learner_count = sum(1 for p in packs if p.audience == AUDIENCE_KIDS)
+        total_questions = sum(len(p.questions) for p in packs)
+        return {
+            "builtin_count": builtin_count,
+            "custom_count": len(packs) - builtin_count,
+            "early_learner_count": early_learner_count,
+            "total_questions": total_questions,
+        }

@@ -7,6 +7,9 @@
     lanBaseUrl: window.location.origin,
     tv: { mode: "overview", room_code: null, theme: null },
     lobby: { rooms: [], active_rooms: 0, max_rooms: 5 },
+    availability: null,
+    availTimer: null,
+    lastClosedSig: "",
     packs: [],
     room: null,
     overscan: false,
@@ -24,6 +27,8 @@
     deltaClearTimer: null,
     attractPage: 0,
     attractTimer: null,
+    autoReturnTimer: null,
+    fallbackPollTimer: null,
   };
 
   function playerKey(p) {
@@ -75,10 +80,55 @@
     }
   }
 
+  function stopAutoReturnTimer() {
+    if (state.autoReturnTimer) {
+      clearInterval(state.autoReturnTimer);
+      state.autoReturnTimer = null;
+    }
+  }
+
+  function isTVOverviewLocked() {
+    const stageCode = state.tv && state.tv.stage_room_code;
+    return Boolean(
+      state.tv.mode === "follow" &&
+      state.room &&
+      stageCode &&
+      state.room.code === stageCode &&
+      state.tv.stage_allow_overview === false
+    );
+  }
+
+  function startAutoReturnTimer() {
+    stopAutoReturnTimer();
+    const targetMs = state.tv && state.tv.stage_auto_return_at_ms;
+    if (!targetMs || !state.tv.stage_room_code || state.tv.mode === "follow") return;
+    const tick = () => {
+      const secEl = document.getElementById("tv-auto-return-sec");
+      if (!secEl || !state.tv.stage_auto_return_at_ms || state.tv.mode === "follow") {
+        stopAutoReturnTimer();
+        return;
+      }
+      const rem = Math.max(0, Math.ceil((state.tv.stage_auto_return_at_ms - (Date.now() + state.serverOffsetMs)) / 1000));
+      secEl.textContent = String(rem);
+      if (rem <= 0) stopAutoReturnTimer();
+    };
+    tick();
+    state.autoReturnTimer = setInterval(tick, 1000);
+  }
+
   function getFeaturedPacks() {
     const list = Array.isArray(state.packs) ? state.packs : [];
     const withCovers = list.filter((p) => p && p.cover_url);
     return withCovers.length ? withCovers : list;
+  }
+
+  function ageBadgeHtml(ageRange, rtl = false, compact = false) {
+    const clean = String(ageRange || "").trim();
+    if (!clean) return "";
+    const pretty = clean.replace(/-/g, "–");
+    const label = rtl ? `أعمار ${pretty}` : `Ages ${pretty}`;
+    const style = compact ? ` style="font-size:0.68rem;padding:2px 6px;"` : "";
+    return `<span class="badge badge-age"${style}>${esc(label)}</span>`;
   }
 
   function buildAttractTilesHtml(packs, page) {
@@ -94,14 +144,22 @@
           : p.open_ended
           ? (p.rtl ? "أتوبيس" : "Open")
           : String(p.language || "EN").toUpperCase();
+        const cat = String(p.category || "").trim();
+        const catHtml = cat && cat.toLowerCase() !== "general"
+          ? `<div style="font-size:0.74rem;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" dir="auto">${esc(cat)}</div>`
+          : "";
         return `
           <div class="tv-attract-tile animate-in" dir="${p.rtl ? "rtl" : "auto"}">
             ${p.cover_url ? `<div class="tv-attract-cover-wrap"><img src="${esc(p.cover_url)}" alt="${esc(p.title)}" class="tv-attract-cover" width="160" height="160" /></div>` : ""}
             <div class="tv-attract-body">
               <div class="tv-attract-title" dir="auto">${esc(p.title)}</div>
-              <div class="tv-attract-meta">
+              ${catHtml}
+              <div class="tv-attract-meta" style="flex-wrap:wrap;gap:4px;">
                 <span>${p.question_count || 0} Qs</span>
-                <span class="badge" style="font-size:0.7rem;padding:2px 7px;">${esc(lang)}</span>
+                <span style="display:inline-flex;gap:4px;align-items:center;flex-wrap:wrap;">
+                  ${ageBadgeHtml(p.age_range, p.rtl, true)}
+                  <span class="badge" style="font-size:0.7rem;padding:2px 7px;">${esc(lang)}</span>
+                </span>
               </div>
             </div>
           </div>`;
@@ -280,6 +338,165 @@
     };
   }
 
+  function isTVClosed() {
+    const a = state.availability;
+    return Boolean(a && a.state_detail === "closed" && a.lockdown_scope !== "kids_only");
+  }
+
+  function formatCountdownHMS(ms) {
+    const totalSec = Math.max(0, Math.ceil(ms / 1000));
+    const hrs = Math.floor(totalSec / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    const pad = (n) => String(n).padStart(2, "0");
+    return hrs > 0 ? `${pad(hrs)}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
+  }
+
+  function formatReopenTime(ms) {
+    if (!ms) return "";
+    try {
+      return new Date(ms).toLocaleString(undefined, {
+        weekday: "short",
+        hour: "numeric",
+        minute: "2-digit",
+      });
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function closedReasonText(avail) {
+    if (!avail) return "QuizRooms is closed right now";
+    if (avail.reason === "manual_disabled") return "Paused by Parent / Admin · متوقف مؤقتاً";
+    if (avail.reason === "daily_limit_reached") {
+      return `Daily Playtime Limit Reached (${avail.daily_minutes_used}/${avail.daily_limit_minutes} min) · انتهى وقت اللعب اليومي`;
+    }
+    if (avail.reason === "override_closed") return "Temporarily Paused · إيقاف مؤقت";
+    return "Outside Play Hours · خارج أوقات اللعب";
+  }
+
+  function stopAvailTimer() {
+    if (state.availTimer) {
+      clearInterval(state.availTimer);
+      state.availTimer = null;
+    }
+  }
+
+  function updateAvailabilityBanner() {
+    const banner = document.getElementById("availability-banner");
+    if (!banner) return;
+    const a = state.availability;
+    if (!a) {
+      banner.classList.add("hidden");
+      banner.innerHTML = "";
+      return;
+    }
+    if (a.state_detail === "closing_soon" && a.next_close_at_ms) {
+      const remMs = Math.max(0, a.next_close_at_ms - (Date.now() + state.serverOffsetMs));
+      banner.className = "avail-banner warn";
+      banner.innerHTML = `<span>⏳ Closing in <strong class="mono" id="tv-avail-banner-cd">${formatCountdownHMS(remMs)}</strong> — wrap up your current game!</span>`;
+      return;
+    }
+    if (a.state_detail === "grace_finishing") {
+      banner.className = "avail-banner closing";
+      banner.innerHTML = `<span>🌙 Playtime ended — finishing current game (no new games can start)</span>`;
+      return;
+    }
+    if (a.state_detail === "closed" && a.lockdown_scope === "kids_only") {
+      const when = a.next_open_at_ms ? ` · Opens ${esc(formatReopenTime(a.next_open_at_ms))}` : "";
+      banner.className = "avail-banner info";
+      banner.innerHTML = `<span>🧸 Kids / Early Learner Mode is currently closed${when}</span>`;
+      return;
+    }
+    banner.classList.add("hidden");
+    banner.innerHTML = "";
+  }
+
+  function startAvailTimerIfNeeded() {
+    stopAvailTimer();
+    const a = state.availability;
+    if (!a) return;
+    const needsTick =
+      (a.state_detail === "closing_soon" && a.next_close_at_ms) ||
+      (isTVClosed() && a.next_open_at_ms);
+    if (!needsTick) return;
+    state.availTimer = setInterval(() => {
+      const cur = state.availability;
+      if (!cur) {
+        stopAvailTimer();
+        return;
+      }
+      const nowServer = Date.now() + state.serverOffsetMs;
+      const bEl = document.getElementById("tv-avail-banner-cd");
+      if (bEl && cur.next_close_at_ms) {
+        bEl.textContent = formatCountdownHMS(cur.next_close_at_ms - nowServer);
+      }
+      const cEl = document.getElementById("tv-closed-reopen-cd");
+      if (cEl && cur.next_open_at_ms) {
+        cEl.textContent = formatCountdownHMS(cur.next_open_at_ms - nowServer);
+      }
+    }, 1000);
+  }
+
+  function applyAvailability(avail) {
+    if (!avail || typeof avail !== "object") return;
+    if (avail.server_time_ms) {
+      state.serverOffsetMs = avail.server_time_ms - Date.now();
+    }
+    state.availability = avail;
+    if (isTVClosed()) {
+      state.room = null;
+      state.followDom = null;
+      stopTimerLoop();
+      stopAttractTimer();
+      stopAutoReturnTimer();
+      stopAutoReturnTimer();
+      clearDeltaTimers();
+    }
+    updateAvailabilityBanner();
+    startAvailTimerIfNeeded();
+  }
+
+  function renderTVClosedMode(main) {
+    const a = state.availability || {};
+    const sig = `${a.reason || ""}|${a.next_open_at_ms || ""}|${a.custom_closed_message || ""}|${a.daily_minutes_used || 0}/${a.daily_limit_minutes || 0}|${JSON.stringify(a.today_windows || [])}`;
+    if (state.lastClosedSig === sig && main.querySelector("#tv-closed-screen")) {
+      return;
+    }
+    state.lastClosedSig = sig;
+    const remMs = a.next_open_at_ms ? Math.max(0, a.next_open_at_ms - (Date.now() + state.serverOffsetMs)) : 0;
+    const reopenWhen = formatReopenTime(a.next_open_at_ms);
+    const todayWins = Array.isArray(a.today_windows) ? a.today_windows : [];
+
+    main.innerHTML = `
+      <section id="tv-closed-screen" class="studio-card closed-screen closed-screen-tv${state.isLiteTV ? "" : " animate-in"}" aria-live="polite">
+        <div class="closed-emblem" aria-hidden="true">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="60" height="60">
+            <path d="M44 38.5A18 18 0 0 1 25.5 20a18.2 18.2 0 0 1 1.6-7.5A19 19 0 1 0 51.5 36.9 18.2 18.2 0 0 1 44 38.5Z" fill="#FBBF24" stroke="#F59E0B" stroke-width="2.5" stroke-linejoin="round"/>
+            <circle cx="45" cy="17" r="2.6" fill="#2DD4BF"/>
+            <circle cx="52" cy="24" r="1.8" fill="#FDE68A"/>
+          </svg>
+        </div>
+        <h2 class="closed-title-en">QuizRooms is Closed for Now</h2>
+        <p class="closed-title-ar" dir="rtl">كويز رومز مغلق حالياً</p>
+        <div class="closed-reason-pill">${esc(closedReasonText(a))}</div>
+        ${a.custom_closed_message ? `<div class="closed-custom-msg" dir="auto">${esc(a.custom_closed_message)}</div>` : ""}
+        ${a.next_open_at_ms ? `
+          <div class="closed-reopen-card">
+            <span class="closed-reopen-label">Reopens Next · يفتح مجدداً</span>
+            <span class="closed-reopen-when">${esc(reopenWhen)}</span>
+            <span id="tv-closed-reopen-cd" class="closed-reopen-countdown">${formatCountdownHMS(remMs)}</span>
+          </div>` : ""}
+        ${todayWins.length ? `
+          <div class="closed-hours-strip">
+            <span>Today's Hours:</span>
+            ${todayWins.map((w) => `<span class="closed-hours-chip">${esc(w.start)} – ${esc(w.end)}</span>`).join("")}
+          </div>` : ""}
+      </section>
+    `;
+    startAvailTimerIfNeeded();
+  }
+
   function handleMessage(msg) {
     if (msg.lan_base_url) {
       state.lanBaseUrl = msg.lan_base_url;
@@ -290,18 +507,28 @@
         if (msg.lobby) state.lobby = msg.lobby;
         if (Array.isArray(msg.packs)) state.packs = msg.packs;
         if (msg.tv) applyTVConfig(msg.tv);
-        state.room = msg.room || null;
+        if (msg.availability) applyAvailability(msg.availability);
+        state.room = isTVClosed() ? null : (msg.room || null);
         if (state.room) syncRoomEvents(state.room);
         else stopTimerLoop();
+        render();
+        break;
+
+      case "availability_update":
+        if (msg.lobby) state.lobby = msg.lobby;
+        if (Array.isArray(msg.packs)) state.packs = msg.packs;
+        if (msg.tv) applyTVConfig(msg.tv);
+        if (msg.availability) applyAvailability(msg.availability);
         render();
         break;
 
       case "lobby_update":
         if (msg.lobby) state.lobby = msg.lobby;
         if (Array.isArray(msg.packs)) state.packs = msg.packs;
+        if (msg.availability) applyAvailability(msg.availability);
         prunePrevRanks();
         // Always refresh whenever Overview is being shown (even if tv.mode had no room)
-        if (state.tv.mode !== "follow" || !state.room) {
+        if (isTVClosed() || state.tv.mode !== "follow" || !state.room) {
           render();
         }
         break;
@@ -309,7 +536,8 @@
       case "tv_mode_changed":
         if (msg.lobby) state.lobby = msg.lobby;
         if (msg.tv) applyTVConfig(msg.tv);
-        state.room = msg.room || null;
+        if (msg.availability) applyAvailability(msg.availability);
+        state.room = isTVClosed() ? null : (msg.room || null);
         if (state.room) {
           syncRoomEvents(state.room);
         } else {
@@ -354,13 +582,25 @@
   }
 
   function applyTVConfig(tvCfg) {
-    state.tv = Object.assign({ mode: "overview", room_code: null, theme: null }, tvCfg);
+    state.tv = Object.assign(
+      {
+        mode: "overview",
+        room_code: null,
+        theme: null,
+        stage_room_code: null,
+        stage_allow_overview: true,
+        stage_auto_return_enabled: true,
+        stage_auto_return_seconds: 30,
+        stage_auto_return_at_ms: null,
+      },
+      tvCfg
+    );
     if (tvCfg.theme && window.QuizRoomsTheme) {
       window.QuizRoomsTheme.setMode(tvCfg.theme, { persist: true });
     }
     const overviewBtn = document.getElementById("tv-overview-btn");
     if (overviewBtn) {
-      overviewBtn.classList.toggle("hidden", state.tv.mode !== "follow");
+      overviewBtn.classList.toggle("hidden", state.tv.mode !== "follow" || isTVOverviewLocked());
     }
   }
 
@@ -541,8 +781,21 @@
         const main = document.getElementById("tv-main");
         const overviewBtn = document.getElementById("tv-overview-btn");
         if (overviewBtn) {
-          overviewBtn.classList.toggle("hidden", !(state.tv.mode === "follow" && state.room));
+          overviewBtn.classList.toggle(
+            "hidden",
+            isTVClosed() || !(state.tv.mode === "follow" && state.room) || isTVOverviewLocked()
+          );
         }
+
+        if (isTVClosed()) {
+          state.followDom = null;
+          stopTimerLoop();
+          stopAttractTimer();
+          stopAutoReturnTimer();
+          renderTVClosedMode(main);
+          return;
+        }
+        state.lastClosedSig = "";
 
         // Preserve TV D-Pad focus on the currently focused Overview room card across refreshes
         const activeEl = document.activeElement;
@@ -553,6 +806,7 @@
 
         if (state.tv.mode === "follow" && state.room) {
           stopAttractTimer();
+          stopAutoReturnTimer();
           const stageChanged = renderFollowMode(main, state.room);
           if (state.room.phase === "question" && !state.room.paused && state.room.question && state.room.question.timer_seconds > 0) {
             if (stageChanged || !state.timerId) startTimerLoop();
@@ -564,7 +818,9 @@
           stopTimerLoop();
           renderOverviewMode(main);
           if (focusedRoomCode) {
-            const restored = main.querySelector(`.tv-room-card[data-follow-code="${CSS.escape ? CSS.escape(focusedRoomCode) : focusedRoomCode}"]`);
+            const restored = Array.from(main.querySelectorAll(".tv-room-card")).find(
+              (el) => el.getAttribute("data-follow-code") === focusedRoomCode
+            );
             if (restored) restored.focus({ preventScroll: true });
           }
         }
@@ -614,11 +870,30 @@
         }
 
         stopAttractTimer();
+        const stageCode = (state.tv && state.tv.stage_room_code) || null;
+        const autoReturnAtMs = (state.tv && state.tv.stage_auto_return_at_ms) || null;
+        const autoReturnRem = autoReturnAtMs
+          ? Math.max(0, Math.ceil((autoReturnAtMs - (Date.now() + state.serverOffsetMs)) / 1000))
+          : 0;
+        const stageBannerHtml =
+          stageCode && autoReturnAtMs && state.tv.stage_auto_return_enabled !== false
+            ? `<div class="studio-card" style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 18px;margin-bottom:14px;border-color:var(--accent-primary);">
+                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                  <span class="badge badge-lobby">✨ Stage Active</span>
+                  <span style="font-weight:700;">Returning to Stage Room <strong class="mono">${esc(stageCode)}</strong> in <strong id="tv-auto-return-sec" class="mono">${autoReturnRem}</strong>s…</span>
+                </div>
+                <button type="button" class="btn btn-primary btn-sm" data-follow-code="${esc(stageCode)}">Return Now</button>
+              </div>`
+            : "";
+
         main.innerHTML = `
+      ${stageBannerHtml}
       <div class="tv-overview-grid">
         ${rooms
             .map((r) => {
               const qr = window.QuizRoomsQR ? window.QuizRoomsQR.toSVG(joinUrl(r.code)) : "";
+              const isStagedRoom = Boolean(stageCode && r.code === stageCode);
+              const followBlocked = Boolean(stageCode && !isStagedRoom);
               let statusClass = "badge-live";
               let statusText = `Round ${r.current_round} / ${r.total_rounds}`;
               if (r.status === "lobby") {
@@ -641,8 +916,12 @@
                 )
                 .join("");
 
+              const cardAttrs = followBlocked
+                ? `class="studio-card tv-room-card animate-in" style="opacity:0.76;cursor:default;" dir="${r.rtl ? "rtl" : "auto"}"`
+                : `class="studio-card tv-room-card animate-in" data-follow-code="${esc(r.code)}" tabindex="0" role="button" aria-label="Follow room ${esc(r.code)}" dir="${r.rtl ? "rtl" : "auto"}"`;
+
               return `
-              <article class="studio-card tv-room-card animate-in" data-follow-code="${esc(r.code)}" tabindex="0" role="button" aria-label="Follow room ${esc(r.code)}" dir="${r.rtl ? "rtl" : "auto"}">
+              <article ${cardAttrs}>
                 <div>
                   <div style="display:flex;align-items:center;gap:14px;margin-bottom:6px;">
                     ${r.cover_url ? `<img src="${esc(r.cover_url)}" alt="" style="width:58px;height:58px;border-radius:14px;object-fit:cover;flex:none;border:1px solid var(--border-subtle);" width="58" height="58" />` : ""}
@@ -653,24 +932,33 @@
                   </div>
                   <p class="tv-room-sub" dir="auto">${esc((r.pack_titles || []).join(" · "))}</p>
                   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                    ${isStagedRoom ? `<span class="badge badge-lobby">✨ Stage Active</span>` : ""}
                     <span class="badge ${statusClass}">${esc(statusText)}</span>
                     <span class="badge">${r.player_count} Player${r.player_count === 1 ? "" : "s"}</span>
                     ${r.kids_mode ? `<span class="badge badge-lobby">🧸 Early Learner</span>` : ""}
+                    ${Array.isArray(r.age_ranges) && r.age_ranges.length ? r.age_ranges.map((a) => ageBadgeHtml(a, r.rtl, false)).join("") : ""}
                     ${diffBadgeHtml(r.difficulty)}
                     ${r.bonus_round ? `<span class="badge badge-accent">★ Bonus</span>` : ""}
                     ${r.unique_answers_only ? `<span class="badge badge-accent">No Repeats</span>` : ""}
-                    <button type="button" class="btn btn-primary btn-sm" tabindex="-1" data-follow-code="${esc(r.code)}">Follow</button>
+                    ${followBlocked
+                      ? `<span class="badge">Stage Locked</span>`
+                      : `<button type="button" class="btn btn-primary btn-sm" tabindex="-1" data-follow-code="${esc(r.code)}">${isStagedRoom ? "Return to Stage" : "Follow"}</button>`}
                   </div>
                   ${leaders ? `<div class="tv-mini-leaders">${leaders}</div>` : ""}
                 </div>
                 <div class="tv-room-qr">
                   <div class="qr-white-frame">${qr}</div>
-                  <span style="font-size:0.8rem;color:var(--text-muted);font-weight:700;">Scan or select to follow</span>
+                  <span style="font-size:0.8rem;color:var(--text-muted);font-weight:700;">${followBlocked ? "Scan to join · View only" : "Scan or select to follow"}</span>
                 </div>
               </article>`;
             })
             .join("")}
       </div>`;
+        if (stageCode && autoReturnAtMs && state.tv.stage_auto_return_enabled !== false) {
+          startAutoReturnTimer();
+        } else {
+          stopAutoReturnTimer();
+        }
       }
 
       function buildLockBadgesHtml(players, showLockState) {
@@ -1089,8 +1377,9 @@
           if (data.lobby) state.lobby = data.lobby;
           if (Array.isArray(data.packs)) state.packs = data.packs;
           if (data.tv) applyTVConfig(data.tv);
+          if (data.availability) applyAvailability(data.availability);
           if (data.room !== undefined) {
-            state.room = data.room;
+            state.room = isTVClosed() ? null : data.room;
             if (state.room) syncRoomEvents(state.room);
           }
           render();
@@ -1151,7 +1440,7 @@
             evt.keyCode === 461 ||
             evt.keyCode === 10009
           ) {
-            if (state.tv.mode === "follow" && state.room) {
+            if (state.tv.mode === "follow" && state.room && !isTVOverviewLocked()) {
               evt.preventDefault();
               setTVMode("overview");
             }
@@ -1270,10 +1559,38 @@
         connectWS();
 
         // Resilient fallback sync if WS drops on a Smart TV or iframe
-        setInterval(() => {
-          if (!state.wsConnected) {
-            fetchBootstrap();
+        const startFallbackPoll = () => {
+          if (state.fallbackPollTimer) return;
+          state.fallbackPollTimer = setInterval(() => {
+            if (!state.wsConnected) {
+              fetchBootstrap();
+            }
+          }, 2000);
+        };
+        startFallbackPoll();
+
+        window.addEventListener("pagehide", () => {
+          stopTimerLoop();
+          stopAttractTimer();
+          stopAutoReturnTimer();
+          stopAvailTimer();
+          clearDeltaTimers();
+          if (tvReconnectTimer) {
+            clearTimeout(tvReconnectTimer);
+            tvReconnectTimer = null;
           }
-        }, 2000);
+          if (state.fallbackPollTimer) {
+            clearInterval(state.fallbackPollTimer);
+            state.fallbackPollTimer = null;
+          }
+        });
+        window.addEventListener("pageshow", (evt) => {
+          if (evt && evt.persisted) {
+            startFallbackPoll();
+            connectWS();
+            startAvailTimerIfNeeded();
+            render();
+          }
+        });
       });
     }) ();

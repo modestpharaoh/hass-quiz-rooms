@@ -144,7 +144,10 @@ class StageEffectsConfig:
     """Persistent configuration for QuizRooms Smart-Home Stage Effects."""
 
     enabled: bool = False
-    only_tv_followed_room: bool = True
+    allow_tv_overview_while_staged: bool = True
+    suspend_on_tv_overview: bool = True
+    auto_return_enabled: bool = True
+    auto_return_seconds: int = 30
     light_entities: list[str] = field(default_factory=list)
     light_preset: str = LIGHT_PRESET_STUDIO
     reveal_green_rule: str = REVEAL_RULE_ANY
@@ -201,6 +204,15 @@ class StageEffectsConfig:
         except (TypeError, ValueError):
             speaker_volume = DEFAULT_SPEAKER_VOLUME
 
+        raw_ret = raw.get("auto_return_seconds", 30)
+        if isinstance(raw_ret, bool):
+            auto_return_seconds = 30
+        else:
+            try:
+                auto_return_seconds = max(5, min(300, int(raw_ret)))
+            except (TypeError, ValueError):
+                auto_return_seconds = 30
+
         raw_speaker = str(raw.get("speaker_entity") or "").strip().lower()
         speaker_entity = raw_speaker if _is_valid_entity_id(raw_speaker, "media_player") else ""
 
@@ -209,7 +221,10 @@ class StageEffectsConfig:
 
         return cls(
             enabled=bool(raw.get("enabled", False)),
-            only_tv_followed_room=bool(raw.get("only_tv_followed_room", True)),
+            allow_tv_overview_while_staged=bool(raw.get("allow_tv_overview_while_staged", True)),
+            suspend_on_tv_overview=bool(raw.get("suspend_on_tv_overview", True)),
+            auto_return_enabled=bool(raw.get("auto_return_enabled", True)),
+            auto_return_seconds=auto_return_seconds,
             light_entities=lights,
             light_preset=light_preset,
             reveal_green_rule=reveal_rule,
@@ -226,7 +241,10 @@ class StageEffectsConfig:
     def to_dict(self) -> dict[str, Any]:
         return {
             "enabled": self.enabled,
-            "only_tv_followed_room": self.only_tv_followed_room,
+            "allow_tv_overview_while_staged": self.allow_tv_overview_while_staged,
+            "suspend_on_tv_overview": self.suspend_on_tv_overview,
+            "auto_return_enabled": self.auto_return_enabled,
+            "auto_return_seconds": self.auto_return_seconds,
             "light_entities": list(self.light_entities),
             "light_preset": self.light_preset,
             "reveal_green_rule": self.reveal_green_rule,
@@ -517,6 +535,7 @@ def build_phase_changed_payload(
     sub_event: str,
     previous_phase: str | None,
     is_tv_followed: bool,
+    is_stage_room: bool = False,
     remaining_seconds: float | None = None,
 ) -> dict[str, Any]:
     """Construct a privacy-safe `quizrooms_phase_changed` event payload.
@@ -619,6 +638,7 @@ def build_phase_changed_payload(
         "room_name": room.settings.room_name,
         "visibility": room.settings.visibility,
         "is_tv_followed": bool(is_tv_followed),
+        "is_stage_room": bool(is_stage_room),
         "kids_mode": bool(room.settings.kids_mode),
         "spoken_prompt": spoken_prompt,
         "reveal_message": reveal_message,
@@ -651,6 +671,7 @@ def build_finale_payload(
     room: Room,
     *,
     is_tv_followed: bool,
+    is_stage_room: bool = False,
 ) -> dict[str, Any]:
     """Construct a privacy-safe `quizrooms_finale` event payload."""
     leaderboard = engine.build_leaderboard(room, for_session_token=None)
@@ -702,6 +723,7 @@ def build_finale_payload(
         "room_name": room.settings.room_name,
         "visibility": room.settings.visibility,
         "is_tv_followed": bool(is_tv_followed),
+        "is_stage_room": bool(is_stage_room),
         "kids_mode": bool(room.settings.kids_mode),
         "phase": room.phase,
         "language": room.pack_language,
@@ -1004,7 +1026,9 @@ class StageDirector:
     def _should_run_for_event(self, event_data: dict[str, Any]) -> bool:
         if not self.config.enabled:
             return False
-        if self.config.only_tv_followed_room and not event_data.get("is_tv_followed", False):
+        if not event_data.get("is_stage_room", False):
+            return False
+        if self.config.suspend_on_tv_overview and not event_data.get("is_tv_followed", False):
             return False
         return True
 

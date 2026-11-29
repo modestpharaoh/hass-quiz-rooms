@@ -255,6 +255,11 @@ def test_kids_mode_engine_star_scoring_untimed_try_again_and_all_star_awards(tmp
 
     state_q = engine.serialize_room_state(room, for_session_token=host_sess)
     assert state_q["settings"]["kids_mode"] is True
+    assert state_q["settings"]["age_ranges"] == ["3-6"]
+    lobby_rooms = engine.serialize_public_lobby()["rooms"]
+    assert lobby_rooms[0]["age_ranges"] == ["3-6"]
+    admin_rooms = engine.serialize_admin_rooms()
+    assert admin_rooms[0]["age_ranges"] == ["3-6"]
     assert state_q["question"]["choice_style"] in (
         CHOICE_STYLE_LARGE_GLYPH,
         CHOICE_STYLE_COLOR_SWATCH,
@@ -522,6 +527,7 @@ def test_stage_effects_read_qa_standard_mode_and_try_again_speaker(tmp_path: Pat
 
     try_ev = {
         "room_code": room.code,
+        "is_stage_room": True,
         "is_tv_followed": True,
         "kids_mode": True,
         "language": "en",

@@ -8,7 +8,9 @@ Canonical repository instructions for AI coding agents (**Codex**, **Claude Code
 
 Read these docs before making architectural changes:
 - `docs/ARCHITECTURE.md` — Backend coordinator, game state machine (including `bonus_wager`), WebSocket flow, `NetworkGuard`, `StageDirector`, and Smart TV launcher.
-- `docs/FRONTEND_DESIGN.md` — Mobile SPA (`/play`), 16:9 TV Dashboard (`/tv`), Tabbed Admin Panel (`<quizrooms-admin-panel>`), theming, and RTL rules.
+- `docs/ACCESS_CONTROL_AND_SCHEDULING.md` — Global access switch, weekly multi-window schedule, HA `schedule.*` linkage, daily playtime budget (`Store`), graceful closing, and `423 Locked`/WS enforcement.
+- `docs/HOME_ASSISTANT_INTEGRATION.md` — Zero-duplication entity/action design, all 36 HA entities, 8 actions, 4 LAN-only events, and automation patterns.
+- `docs/FRONTEND_DESIGN.md` — Mobile SPA (`/play`), 16:9 TV Dashboard (`/tv`), 4-Tab Admin Panel (`<quizrooms-admin-panel>`), Closed Screens, theming, and RTL rules.
 - `docs/PACK_AUTHORING.md` — `pack.json` schema (`cover`, `open_ended`, `starts_with`, `difficulty`) and ZIP importer rules.
 - `docs/THIRD_PARTY_LICENSES.md` — Open-source licenses for bundled flags, map silhouettes, brand logos, and local WOFF fonts.
 
@@ -28,7 +30,7 @@ Read these docs before making architectural changes:
 4. **Security, Sandboxing & LAN-Only Stage Kill Switch:**
    - Keep `NetworkGuard` fail-closed for external/public IPs, untrusted `X-Forwarded-For`, Cloudflare Tunnel (`CF-Connecting-IP`), and Nabu Casa (`X-Hass-Source`).
    - Preserve WebSocket `Origin` (CSWSH) checks, per-socket `session_token` binding, public player ID redaction (`plr_<12-hex>`), private-room TV follow protection, and bounded custom avatar upload checks.
-   - Keep `StageDirector` & HA Event Bus (`quizrooms_phase_changed`, `quizrooms_finale`) strictly disabled whenever `allow_external_access` is `True` (`coordinator.is_stage_events_allowed()`).
+   - Keep `StageDirector` & HA Event Bus (`quizrooms_phase_changed`, `quizrooms_finale`) strictly disabled whenever `allow_external_access` is `True` (`coordinator.is_stage_events_allowed()`), and require explicit HA Admin room arming (`coordinator.stage_room_code` via `POST /quizrooms/api/admin/stage`) before `StageDirector` invokes any Home Assistant device service (refusing public TV follow of non-staged rooms while a room is armed).
    - Serve pack media (`/quizrooms/media/{opaque_id}`) and avatars (`/quizrooms/avatar/{kind}/{id}`) with `Content-Security-Policy: default-src 'none'; sandbox` and `X-Content-Type-Options: nosniff`.
    - Preserve ZIP importer defenses against Zip Slip (`..`, backslashes, absolute paths), UNIX symlinks (`stat.S_IFLNK`), disallowed extensions, and streaming Zip Bombs.
    - Never leak upcoming questions or the current question's correct answer in `serialize_room_state()` during `phase == "question"` or `phase == "bonus_wager"`.
@@ -58,7 +60,7 @@ Read these docs before making architectural changes:
 
 ## Testing & Verification Commands
 
-Run these checks after code, frontend, or pack changes (tests run offline using `tests/conftest.py` shims for `aiohttp`, `voluptuous`, and `homeassistant` — currently 71 tests):
+Run these checks after code, frontend, or pack changes (tests run offline using `tests/conftest.py` shims for `aiohttp`, `voluptuous`, and `homeassistant` — currently 84 tests):
 
 ```bash
 # 1. Full unit test suite

@@ -63,9 +63,66 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "quizrooms_open": {
+        "name": "Open"
+      },
+      "stage_active": {
+        "name": "Stage Active"
+      }
+    },
+    "button": {
+      "grant_bonus_time": {
+        "name": "Grant Bonus Time"
+      },
+      "reset_daily_playtime": {
+        "name": "Reset Daily Playtime"
+      },
+      "restore_stage_lights": {
+        "name": "Restore Stage Lights"
+      },
+      "close_all_rooms": {
+        "name": "Close All Rooms"
+      },
+      "reload_packs": {
+        "name": "Reload Packs"
+      }
+    },
     "number": {
       "max_rooms": {
         "name": "Max Rooms"
+      },
+      "daily_time_limit": {
+        "name": "Daily Playtime Limit"
+      },
+      "stage_auto_return_seconds": {
+        "name": "Stage TV Auto-Return Delay"
+      }
+    },
+    "select": {
+      "stage_room": {
+        "name": "Stage Room"
+      },
+      "tv_followed_room": {
+        "name": "TV Followed Room"
+      },
+      "tv_theme": {
+        "name": "TV Theme"
+      },
+      "schedule_source": {
+        "name": "Schedule Source"
+      },
+      "closing_policy": {
+        "name": "Closing Policy"
+      },
+      "lockdown_scope": {
+        "name": "Lockdown Scope"
+      },
+      "stage_light_preset": {
+        "name": "Stage Light Preset"
+      },
+      "stage_speaker_preset": {
+        "name": "Stage Speaker Preset"
       }
     },
     "sensor": {
@@ -74,6 +131,56 @@
       },
       "active_players": {
         "name": "Active Players"
+      },
+      "daily_playtime": {
+        "name": "Daily Playtime"
+      },
+      "next_schedule_change": {
+        "name": "Next Schedule Change"
+      },
+      "installed_packs": {
+        "name": "Installed Packs"
+      }
+    },
+    "switch": {
+      "quizrooms_enabled": {
+        "name": "Enabled"
+      },
+      "schedule_enabled": {
+        "name": "Schedule Enabled"
+      },
+      "schedule_monday": {
+        "name": "Schedule Monday"
+      },
+      "schedule_tuesday": {
+        "name": "Schedule Tuesday"
+      },
+      "schedule_wednesday": {
+        "name": "Schedule Wednesday"
+      },
+      "schedule_thursday": {
+        "name": "Schedule Thursday"
+      },
+      "schedule_friday": {
+        "name": "Schedule Friday"
+      },
+      "schedule_saturday": {
+        "name": "Schedule Saturday"
+      },
+      "schedule_sunday": {
+        "name": "Schedule Sunday"
+      },
+      "stage_effects": {
+        "name": "Stage Effects"
+      },
+      "stage_allow_tv_overview": {
+        "name": "Allow TV Overview While Staged"
+      },
+      "stage_suspend_on_overview": {
+        "name": "Suspend Stage on TV Overview"
+      },
+      "stage_auto_return": {
+        "name": "Auto-Return TV to Staged Room"
       }
     }
   }

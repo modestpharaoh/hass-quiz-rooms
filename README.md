@@ -23,7 +23,7 @@ If **QuizRooms** brings fun to your family game nights, living room TV, or Home 
 
 ## Screenshots
 
-The same local UI your household actually uses: a phone in hand, a 16:9 TV on the wall, and the Home Assistant sidebar.
+The same local UI your household actually uses: a phone in hand, a 16:9 TV on the wall, and the Home Assistant sidebar. Captured from the shipped Play, TV, and Admin frontends.
 
 <p align="center">
   <img src="docs/screenshots/tv-studio.png" alt="QuizRooms TV Studio following a live flag round, with answer tiles, a leaderboard, player lock-in status, and a join QR code" width="920" />
@@ -33,54 +33,69 @@ The same local UI your household actually uses: a phone in hand, a 16:9 TV on th
 <table>
   <tr>
     <td width="50%" align="center" valign="top">
-      <img src="docs/screenshots/tv-idle.png" alt="QuizRooms TV idle screen with a scannable join QR code and a gallery of featured trivia pack covers" width="100%" />
-      <br /><sub><strong>Idle screen</strong> — scan to host, with featured packs ready offline</sub>
+      <img src="docs/screenshots/tv-idle.png" alt="QuizRooms TV idle screen with a join QR code and featured pack covers, including Early Learner packs" width="100%" />
+      <br /><sub><strong>Idle screen</strong> — scan to host, with party and Early Learner packs ready offline</sub>
     </td>
     <td width="50%" align="center" valign="top">
-      <img src="docs/screenshots/tv-finale.png" alt="QuizRooms TV finale podium with confetti, top-three scores, superlative awards, and the room leaderboard" width="100%" />
-      <br /><sub><strong>Finale</strong> — podium, awards, and the room QR still on screen</sub>
+      <img src="docs/screenshots/tv-kids.png" alt="QuizRooms TV Studio in Early Learner mode showing three animal picture tiles and star scores" width="100%" />
+      <br /><sub><strong>Early Learner on TV</strong> — picture tiles, relaxed pace, and star scores</sub>
     </td>
   </tr>
 </table>
 
-<p align="center"><strong>Play</strong> — open lobby, confidence wager, and room setup on a phone</p>
+<p align="center">
+  <img src="docs/screenshots/tv-finale.png" alt="QuizRooms TV finale podium with confetti, top-three scores, superlative awards, and the room leaderboard" width="920" />
+</p>
+<p align="center"><sub><strong>Finale</strong> — podium, awards, and the room QR still on screen</sub></p>
+
+<p align="center"><strong>Play</strong> — lobby, confidence wager, and one-tap Early Learner on a phone</p>
 
 <table>
   <tr>
     <td width="33%" align="center" valign="top">
-      <img src="docs/screenshots/play-lobby.png" alt="QuizRooms phone lobby with a nickname, avatar, and open public rooms in English and Arabic" width="100%" />
-      <br /><sub><strong>Open lobby</strong> — profile, public rooms, English and Arabic</sub>
+      <img src="docs/screenshots/play-lobby.png" alt="QuizRooms phone lobby with a nickname, avatar, and public rooms in English, Arabic, and Early Learner mode" width="100%" />
+      <br /><sub><strong>Open lobby</strong> — public rooms in English, Arabic, and Early Learner</sub>
     </td>
     <td width="33%" align="center" valign="top">
       <img src="docs/screenshots/play-question.png" alt="QuizRooms phone question with a flag, multiple-choice answers, confidence wager chips, and a lock-in button" width="100%" />
       <br /><sub><strong>Lock in</strong> — pick an answer and wager the points you still have</sub>
     </td>
     <td width="33%" align="center" valign="top">
-      <img src="docs/screenshots/play-create.png" alt="QuizRooms create-room sheet with pack search, selected packs, rounds, timer, difficulty, and a final bonus question" width="100%" />
-      <br /><sub><strong>Create a room</strong> — search packs, set the rules, add a bonus round</sub>
+      <img src="docs/screenshots/play-kids.png" alt="QuizRooms Early Learner phone question with large animal picture tiles, a Listen button, and star score" width="100%" />
+      <br /><sub><strong>Early Learner</strong> — one tap, no timer, stars instead of wagers</sub>
     </td>
   </tr>
 </table>
+
+<p align="center">
+  <img src="docs/screenshots/play-create.png" alt="QuizRooms create-room sheet filtered to Early Learner packs, with ages, Try Again, and a relaxed timer" width="720" />
+</p>
+<p align="center"><sub><strong>Create a room</strong> — filter to Early Learner, pick ages, and turn on Try Again</sub></p>
 
 <p align="center"><strong>Admin</strong> — Home Assistant sidebar panel</p>
 
 <p align="center">
-  <img src="docs/screenshots/admin-live.png" alt="QuizRooms admin Live Rooms and TV tab with active rooms, player scores, and smart TV launch buttons" width="780" />
+  <img src="docs/screenshots/admin-live.png" alt="QuizRooms admin Live Rooms and TV tab with party and Early Learner rooms, stage arming, and smart TV launch buttons" width="780" />
 </p>
-<p align="center"><sub><strong>Live Rooms &amp; TV</strong> — rooms, join QR, follow mode, and one-click launch on LG webOS and Samsung TVs</sub></p>
+<p align="center"><sub><strong>Live Rooms &amp; TV</strong> — stage arming, join QR, follow mode, and one-click launch on LG webOS and Samsung TVs</sub></p>
 
 <table>
   <tr>
     <td width="50%" align="center" valign="top">
-      <img src="docs/screenshots/admin-stage.png" alt="QuizRooms admin Stage Effects tab with selected RGB lights, a studio preset, and a multilingual speaker announcer" width="100%" />
-      <br /><sub><strong>Stage Effects</strong> — living-room lights and a local TTS announcer, LAN only</sub>
+      <img src="docs/screenshots/admin-stage.png" alt="QuizRooms admin Stage Effects tab with an armed room, selected RGB lights, and a multilingual speaker announcer" width="100%" />
+      <br /><sub><strong>Stage Effects</strong> — arm one room, then drive lights and a local TTS announcer</sub>
     </td>
     <td width="50%" align="center" valign="top">
-      <img src="docs/screenshots/admin-packs.png" alt="QuizRooms admin Packs and Import tab with a drag-and-drop importer and installed trivia packs" width="100%" />
-      <br /><sub><strong>Packs &amp; Import</strong> — built-in library plus drag-and-drop custom packs</sub>
+      <img src="docs/screenshots/admin-schedule.png" alt="QuizRooms admin Access and Schedule tab with closing-soon status, daily playtime, and a weekly open-hours grid" width="100%" />
+      <br /><sub><strong>Access &amp; Schedule</strong> — open hours, daily playtime, and a kids-only lockdown</sub>
     </td>
   </tr>
 </table>
+
+<p align="center">
+  <img src="docs/screenshots/admin-packs.png" alt="QuizRooms admin Packs and Import tab with a drag-and-drop importer and built-in, custom, and Early Learner packs" width="780" />
+</p>
+<p align="center"><sub><strong>Packs &amp; Import</strong> — built-in library, Early Learner packs, and drag-and-drop custom packs</sub></p>
 
 ---
 
@@ -98,15 +113,15 @@ The same local UI your household actually uses: a phone in hand, a 16:9 TV on th
 - **Open-Ended Party Games & No Repeated Answers:** Supports `open_ended: true` packs (**أتوبيس كومبليت** & **Autobus Complete**) with automatic starting-letter checking (`starts_with`) and a host toggle to reject duplicate answers across players in the same round or reused from earlier rounds (including Arabic spelling/diacritic/article normalization).
 - **Mobile Guest SPA (`/quizrooms/play`):**
   - Sticky bottom Lock-In bar for one-handed phone play (`env(safe-area-inset-bottom)`), optional haptic vibration (`navigator.vibrate`) paired with Web Audio SFX, smart wager risk hints (`Risking +7 / −7` or `+7 / 0`), tiered wager grouping for `N >= 15`, tap-again fast confirm, non-destructive Reconnecting banner preserving typed drafts, and confirmation-protected room closing.
-  - Fast **Create Room** pack picker with search, language/mode filters (`All`, `EN`, `AR`, `Open-Ended`), per-language **🎲 Random Packs** picker, and a live Selected Packs chip strip.
+  - Fast **Create Room** pack picker with search, language/mode filters (`All`, `EN`, `AR`, `🧸 Early Learner`, `Open-Ended`), age-range pills, per-language **🎲 Random Packs** picker, and a live Selected Packs chip strip.
 - **Globally Unique Player Avatars:** Choose from 20 studio SVG characters reserved uniquely across all active rooms or upload a client-cropped custom profile photo.
 - **16:9 TV Studio Dashboard (`/quizrooms/tv`) & Smart TV Launcher:**
   - Viewport-fit (`100vh`) layout tuned for 720p-CSS Smart TV browsers (LG webOS, Samsung Tizen), Full HD (1080p), and 4K displays, with Overview & Follow modes and one-click launch from the Admin Panel to connected LG webOS, Android TV / Google TV, and Samsung Smart TVs.
   - Native TV remote D-Pad `:focus-visible` rings & arrow-key / Back-button navigation, **Safe Zone (Overscan)** bezel-padding toggle, animated `+N`/`−N` score deltas & `▲`/`▼` rank arrows on Reveal, final-5s amber→coral urgency pulse + **"All Locked In!"** transition banner, and a rotating 1:1 square-cover **Featured Trivia Packs** showcase on the idle screen.
 - **Home Assistant Event Bus & TV-Synced Smart-Home Stage Effects (LAN-Only):**
   - Emits native `quizrooms_phase_changed` (including a `T-5s` final countdown hook) and `quizrooms_finale` events for custom automations.
-  - Built-in zero-YAML **Stage Director** in the Admin Panel syncs living-room RGB/dimmer lights (Teal → Amber 5s pulse → Green/Red reveal flash → Trophy Gold + automatic pre-game light restore) and a local multilingual TTS speaker announcer (**Auto**, **EN**, **AR**, **DE**, **FR**, **ES**, **PT** + optional predefined volume) with the game followed on TV — automatically locked and discarded whenever External Access is enabled.
-- **Tabbed Admin Sidebar Panel & Hot Pack Importer:** Pinned KPI strip + 3 clean tabs (**Live Rooms & TV**, **Stage Effects**, **Packs & Import**), inline **Show Join QR** popovers on active rooms, Stage Effects dirty-state guard + Discard/Reset + Selected Lights chip summary, drag-and-drop `.json`/`.zip` pack importer (Zip Slip & Zip Bomb protected), and Installed Packs search, filter (`All / Built-in / Custom`), and expandable **Preview Questions** drawer.
+  - Built-in zero-YAML **Stage Director** in the Admin Panel syncs living-room RGB/dimmer lights (Teal → Amber 5s pulse → Green/Red reveal flash → Trophy Gold + automatic pre-game light restore) and a local multilingual TTS speaker announcer (**Auto**, **EN**, **AR**, **DE**, **FR**, **ES**, **PT** + independent Q&A Speech + optional predefined volume) **strictly for a specific active room explicitly armed by a Home Assistant admin** (`✨ Stage On` in Live Rooms or **Active Stage Room** in Stage tab, with configurable TV Overview lock/suspend and `30s` auto-return) — so unauthenticated guests can never drive household devices on their own, and everything is automatically locked and discarded whenever External Access is enabled.
+- **Tabbed Admin Sidebar Panel & Hot Pack Importer:** Pinned KPI strip + 4 tabs (**Live Rooms & TV**, **Stage Effects**, **Access & Schedule**, **Packs & Import**), header version badge and global Open/Closed master switch, inline **Show Join QR** popovers on active rooms, Stage Effects dirty-state guard + Discard/Reset + Selected Lights chip summary, drag-and-drop `.json`/`.zip` pack importer (Zip Slip & Zip Bomb protected), and Installed Packs search, filter (`All / Built-in / Custom / Early Learner`), and expandable **Preview Questions** drawer.
 - **Light / Dark / Auto Themes:** Zero-flash theme switcher with neutral charcoal dark-grey studio dark mode and white-framed scannable QR codes.
 
 ---
@@ -144,44 +159,87 @@ Available during initial setup and anytime under **Settings → Devices & Servic
 
 ## Device & Entities
 
-All entities are grouped under a single Home Assistant **Service Device** (`QuizRooms`):
+All **36 entities** are grouped under a single Home Assistant **Service Device** (`QuizRooms`) and push live state reactively without polling:
 
-| Entity ID | Platform | State / Range | Persistence & Attributes |
+### Primary Controls & Status
+| Entity ID | Platform | State / Options | Details & Attributes |
 | --- | --- | --- | --- |
-| `number.quizrooms_max_rooms` | `number` | `1` – `50` (default `5`) | Persisted across restarts via `RestoreEntity`. Lowering the limit while games are running blocks new room creation without terminating active games. |
-| `sensor.quizrooms_active_games` | `sensor` | Integer count (`>= 0`) | `state_class: measurement`. Attributes: `max_rooms`, `room_codes`, `rooms` (live room summaries including code, visibility, status, phase, players, and difficulty). |
-| `sensor.quizrooms_active_players` | `sensor` | Integer count (`>= 0`) | `state_class: measurement`. Counts currently connected players across all rooms. Attributes: `by_room` (`{room_code: connected_count}`). |
+| `switch.quizrooms_enabled` | `switch` | `on` / `off` | **Global Master Switch** — turning off locks `/play` and `/tv` immediately (closing rooms & restoring Stage lights) and shows the bilingual Closed Screen. |
+| `binary_sensor.quizrooms_open` | `binary_sensor` | `on` / `off` | Live effective open/closed status respecting master switch, weekly/HA schedule, daily playtime cap, and parent overrides. Attributes: `state_detail`, `reason`, `lockdown_scope`, `next_open_at`, `next_close_at`, `override_mode`, `override_until`, `daily_minutes_used`, `daily_limit_minutes`, `daily_minutes_remaining`, `today_windows`, `custom_closed_message`. |
+| `sensor.quizrooms_daily_playtime` | `sensor` | Integer (`min`) | Active gameplay minutes used today (`device_class: duration`, `state_class: total_increasing`, persisted across restarts). Attributes: `date`, `limit_minutes`, `bonus_minutes_today`, `remaining_minutes`, `games_played_today`. |
+| `sensor.quizrooms_next_schedule_change` | `sensor` | Timestamp | Next scheduled open or close time (`device_class: timestamp`). Attributes: `next_action` (`open` \| `close`), `reason`, `state_detail`. |
+| `button.quizrooms_grant_bonus_time` | `button` | Press | One-tap parent pass granting `+15 min` temporary open override & daily budget top-up (great for NFC tags, wall tablets, and Assist!). |
+| `switch.quizrooms_stage_effects` | `switch` | `on` / `off` | Enables/disables built-in Stage Effects (`unavailable` when External Access is enabled; turning off disarms any staged room & restores lights). |
+| `select.quizrooms_stage_room` | `select` | `"None"` or active room code | Arm Stage Effects on a specific room (auto-following on TV), or choose `"None"` to disarm & restore lights. Attributes: `room_name`, `phase`, `round`, `total_rounds`, `suspended`, `auto_return_at_ms`. |
+| `select.quizrooms_tv_followed_room` | `select` | `"Overview"` or active room code | Displays and steers the TV Studio Dashboard (`is_admin=True`). Attributes: `mode`, `room_code`, `room_name`, `theme`, `stage_room_code`. |
+| `binary_sensor.quizrooms_stage_active` | `binary_sensor` | `on` / `off` | `on` whenever a room is armed and actively driving Stage Effects (not suspended in Overview or External-locked). Ideal automation trigger! |
+| `sensor.quizrooms_active_games` | `sensor` | Integer (`>= 0`) | `state_class: measurement`. Attributes: `max_rooms`, `room_codes`, `rooms`. |
+| `sensor.quizrooms_active_players` | `sensor` | Integer (`>= 0`) | `state_class: measurement`. Counts connected players across rooms. Attributes: `by_room`. |
+| `button.quizrooms_restore_stage_lights` | `button` | Press | Immediately restores snapshotted pre-game lights (LAN-only). |
+| `button.quizrooms_close_all_rooms` | `button` | Press | One-tap **End Game Night** — closes all active rooms, disarms Stage Effects, resets TV to Overview, and restores lights. |
+
+### Configuration & Diagnostic Entities (`EntityCategory.CONFIG` / `DIAGNOSTIC`)
+| Entity ID | Platform | Values / Range | Purpose |
+| --- | --- | --- | --- |
+| `number.quizrooms_max_rooms` | `number` | `1` – `50` (default `5`) | Persisted via `RestoreEntity`. Lowering mid-game blocks new rooms without disrupting active games. |
+| `number.quizrooms_daily_time_limit` | `number` | `0` – `720` min (step `5`, `0` = Unlimited) | Kids daily active playtime budget (persisted across restarts, resets at local midnight). |
+| `number.quizrooms_stage_auto_return_seconds` | `number` | `5` – `300` s (default `30` s) | Delay before automatically returning TV to the staged room from Overview. |
+| `switch.quizrooms_schedule_enabled` | `switch` | `on` / `off` | Enable/disable automatic open-hours schedule enforcement without losing saved weekday windows. |
+| `switch.quizrooms_schedule_monday` … `sunday` *(7 entities)* | `switch` | `on` / `off` | Enable or lock individual days of the week directly in Home Assistant (attributes expose configured time windows). |
+| `select.quizrooms_schedule_source` | `select` | `weekly` \| `ha_schedule` | Use QuizRooms' built-in Mon–Sun multi-window timetable or link a native Home Assistant `schedule.*` helper entity. |
+| `select.quizrooms_closing_policy` | `select` | `finish_current_game` \| `close_immediately` | Let running games finish cleanly (blocking new games/rematches, bounded by max grace cap) or close immediately. |
+| `select.quizrooms_lockdown_scope` | `select` | `all` \| `kids_only` | Lock all of QuizRooms or restrict scheduled/budget lockouts strictly to Early Learner / Kids Mode. |
+| `select.quizrooms_tv_theme` | `select` | `auto` \| `light` \| `dark` | Push TV Studio theme override (works in HA Scenes). |
+| `select.quizrooms_stage_light_preset` | `select` | `off` \| `studio_showdown` \| `subtle_cue` \| `dramatic_pulse` | Switch light choreography style per Scene. |
+| `select.quizrooms_stage_speaker_preset` | `select` | `off` \| `finale_only` \| `winner_and_finale` \| `full_show_host` | Switch speaker announcer verbosity per Scene. |
+| `switch.quizrooms_stage_allow_tv_overview` | `switch` | `on` / `off` | Allow/lock switching TV to Overview while a room is staged. |
+| `switch.quizrooms_stage_suspend_on_overview` | `switch` | `on` / `off` | Suspend Stage Effects when TV switches to Overview. |
+| `switch.quizrooms_stage_auto_return` | `switch` | `on` / `off` | Enable/disable auto-returning TV to the staged room from Overview. |
+| `button.quizrooms_reset_daily_playtime` | `button` | Press | Reset today's accrued playtime and bonus counter back to `0` minutes. |
+| `button.quizrooms_reload_packs` | `button` | Press | Reload built-in & custom packs from disk without interrupting running games. |
+| `sensor.quizrooms_installed_packs` | `sensor` (`DIAGNOSTIC`) | Integer (e.g. `61`) | Attributes: `builtin_count`, `custom_count`, `early_learner_count`, `total_questions`. |
 
 ---
 
-## Home Assistant Services
+## Home Assistant Actions (Services)
 
-All services are registered under the `quizrooms` domain and can be called from Automations, Scripts, Dashboards, or Developer Tools:
+Parameterized commands and structured response queries (`response_variable`) under the `quizrooms` domain (stateful toggles & pickers live on the native entities above):
 
-### `quizrooms.tv_set_mode`
-Switch connected TV Studio Dashboards between Overview mode and Follow Game mode, and optionally push a theme override.
-
-| Field | Required | Values / Example | Description |
-| --- | --- | --- | --- |
-| `mode` | Yes | `overview` \| `follow` | Target TV display mode. |
-| `room_code` | When `follow` | `"Q7KM"` | 4-character room code to follow. |
-| `theme` | No | `auto` \| `light` \| `dark` | Optional theme override pushed to connected TVs. |
+### `quizrooms.set_day_schedule`
+Configure open hours (1–3 `{start, end}` `HH:MM` windows) and enabled state for a specific weekday (`mon`–`sun`) or preset group (`weekdays`, `weekend`, `all`).
 
 ```yaml
-action: quizrooms.tv_set_mode
+action: quizrooms.set_day_schedule
 data:
-  mode: follow
-  room_code: "Q7KM"
-  theme: dark
+  day: weekdays
+  enabled: true
+  windows:
+    - start: "16:00"
+      end: "18:30"
+```
+
+### `quizrooms.set_access_override`
+Grant temporary bonus open time (`open_for`), temporarily lock QuizRooms (`close_for`, with optional `custom_message`), or clear an active override (`clear`) without modifying the weekly schedule.
+
+```yaml
+action: quizrooms.set_access_override
+data:
+  mode: open_for
+  duration_minutes: 30
+```
+
+### `quizrooms.control_room`
+Run a lifecycle action on an active room (`start`, `pause`, `resume`, `toggle_pause`, `next_step`, `play_again`, or `close`) — ideal for physical Zigbee/BLE couch "Host Clicker" buttons.
+
+```yaml
+action: quizrooms.control_room
+data:
+  room_code: "{{ states('select.quizrooms_stage_room') }}"
+  action: next_step
 ```
 
 ### `quizrooms.open_tv_dashboard`
-Open the QuizRooms TV Studio Dashboard web page (`/quizrooms/tv`) on a connected supported Smart TV `media_player` (**LG webOS** `webostv`, **Android TV** `androidtv` / `androidtv_remote`, or **Samsung Smart TV** `samsungtv` / `samsungtv_smart` / `samsungtv_tizen`).
-
-| Field | Required | Example | Description |
-| --- | --- | --- | --- |
-| `entity_id` | Yes | `"media_player.living_room_tv"` | Connected supported Smart TV `media_player` entity ID. |
-| `url` | No | `"http://192.168.1.50:8123/quizrooms/tv"` | Optional URL override (defaults to the local LAN QuizRooms TV URL). |
+Open `/quizrooms/tv` on a connected supported Smart TV `media_player` (**LG webOS**, **Android TV / Google TV**, or **Samsung Smart TV**).
 
 ```yaml
 action: quizrooms.open_tv_dashboard
@@ -189,39 +247,27 @@ data:
   entity_id: media_player.living_room_tv
 ```
 
-### `quizrooms.pause_room`
-Pause or resume the active question countdown timer in a running room.
+### `quizrooms.trigger_stage_cue`
+Fire an immediate Stage Effects light/speaker cue (`amber_countdown`, `reveal_green`, `reveal_red`, `test_speaker`, `restore_lights`) with optional `language` override (LAN-only).
 
-| Field | Required | Example | Description |
-| --- | --- | --- | --- |
-| `room_code` | Yes | `"Q7KM"` | 4-character room code. |
-| `paused` | No | `true` \| `false` | Omit to toggle the room's current pause state. |
+### `quizrooms.get_active_rooms` *(Response Action)*
+Returns `{active_count, max_rooms, room_codes, stage_room_code, tv, rooms}` into a `response_variable` with optional `status`, `visibility`, and `kids_mode` filters (redacted — zero token leakage).
+
+### `quizrooms.get_packs` *(Response Action)*
+Returns `{count, pack_ids, packs}` into a `response_variable` with optional `language`, `audience` (`all` / `standard` / `kids`), and `open_ended` filters.
+
+### `quizrooms.create_room` *(Optional Response Action)*
+Create a lobby from an automation, dashboard button, or Assist voice routine — optionally arming Stage Effects (`arm_stage: true`), following on TV (`follow_on_tv: true`), and launching a Smart TV (`tv_entity_id`), returning `{room_code, room_name, join_url, tv_url, stage_armed}`.
 
 ```yaml
-action: quizrooms.pause_room
+action: quizrooms.create_room
 data:
-  room_code: "Q7KM"
-  paused: true
-```
-
-### `quizrooms.close_room`
-Force-close an active game room and disconnect its participants.
-
-| Field | Required | Example | Description |
-| --- | --- | --- | --- |
-| `room_code` | Yes | `"Q7KM"` | 4-character room code to close. |
-
-```yaml
-action: quizrooms.close_room
-data:
-  room_code: "Q7KM"
-```
-
-### `quizrooms.reload_packs`
-Reload built-in and custom trivia packs from disk without disrupting running games (active rooms retain their question & media snapshots).
-
-```yaml
-action: quizrooms.reload_packs
+  pack_ids: ["kids_animals_en"]
+  room_name: "Morning Animals"
+  round_count: 5
+  arm_stage: true
+  tv_entity_id: media_player.living_room_tv
+response_variable: game
 ```
 
 ---
@@ -240,6 +286,8 @@ Open **Sidebar → QuizRooms → Stage Effects** to pair your living-room device
 | --- | --- | --- |
 | `quizrooms_phase_changed` | Round starts (`round_start`), 5 seconds left (`final_countdown`), answer revealed (`round_reveal`), paused/resumed (`paused` / `resumed`), or rematch (`play_again`) | `room_code`, `room_name`, `is_tv_followed`, `phase`, `sub_event`, `round_number`, `total_rounds`, `language`, `timer` (`duration_seconds`, `remaining_seconds`), `round_result` (`any_correct`, `majority_correct`, `none_correct`, `round_winner`, `overall_leader`) |
 | `quizrooms_finale` | Game reaches Grand Finale podium | `room_code`, `room_name`, `is_tv_followed`, `language`, `is_tie`, `winner`, `co_winners`, `podium` (top 3), `awards` |
+| `quizrooms_availability_changed` | QuizRooms transitions between open, closing/grace, and closed | `open`, `state_detail`, `reason`, `lockdown_scope`, `next_open_at`, `next_close_at`, `daily_minutes_used`, `daily_limit_minutes` |
+| `quizrooms_closing_soon` | Enters the configured closing-soon warning window (default 5 min before close or daily limit) | `minutes_remaining`, `reason`, `closes_at`, `active_rooms` |
 
 ### Example YAML Automation
 ```yaml
@@ -384,7 +432,9 @@ Isolated under the **🧸 Early Learner** filter in Create Room and Admin Panel,
 
 - **[Changelog](CHANGELOG.md)** — Release history and HACS-compatible release notes.
 - **[Architecture & Design](docs/ARCHITECTURE.md)** — Backend architecture, state machines (including Blind Final Bonus Round), WebSocket flows, security model, non-blocking async design, Stage Director, and Smart TV launcher diagrams.
-- **[Frontend UI & Design System](docs/FRONTEND_DESIGN.md)** — Mobile Player SPA, 16:9 Studio TV Dashboard (Full HD / webOS / Tizen / 4K), Tabbed Admin Sidebar Panel, theming, and RTL layout architecture.
+- **[Access Control, Weekly Schedule & Kids Screen-Time Governance](docs/ACCESS_CONTROL_AND_SCHEDULING.md)** — Master kill switch, per-day multi-window scheduling, HA `schedule.*` helper integration, daily playtime budgets, graceful closing policy, and `423 Locked`/WS enforcement matrix.
+- **[Home Assistant Entities, Actions & Automation Guide](docs/HOME_ASSISTANT_INTEGRATION.md)** — Zero-duplication entity philosophy, complete 36-entity / 8-action / 4-event reference, and ready-to-use YAML automation cookbook.
+- **[Frontend UI & Design System](docs/FRONTEND_DESIGN.md)** — Mobile Player SPA, 16:9 Studio TV Dashboard (Full HD / webOS / Tizen / 4K), 4-Tab Admin Sidebar Panel, Closed Screens, theming, and RTL layout architecture.
 - **[Custom Pack Authoring Guide](docs/PACK_AUTHORING.md)** — Complete `pack.json` schema, `.zip` media packaging, `open_ended` & `difficulty` examples, and security limits.
 - **[Third-Party Open-Source Licenses](docs/THIRD_PARTY_LICENSES.md)** — Attribution and full license notices for bundled open-source flags, maps, logos, and local WOFF fonts.
 

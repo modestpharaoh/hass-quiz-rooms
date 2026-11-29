@@ -249,17 +249,20 @@ class QuizRoomsOptionsFlow(config_entries.OptionsFlow):
         if user_input is not None:
             errors, normalized_subnets = _validate_network_options(user_input)
             if not errors:
-                new_options: dict[str, Any] = {
-                    CONF_ALLOW_EXTERNAL_ACCESS: bool(
-                        user_input.get(CONF_ALLOW_EXTERNAL_ACCESS, DEFAULT_ALLOW_EXTERNAL_ACCESS)
-                    ),
-                    CONF_ALLOWED_SUBNETS: normalized_subnets,
-                    CONF_CUSTOM_LAN_BASE_URL: str(
-                        user_input.get(CONF_CUSTOM_LAN_BASE_URL, DEFAULT_CUSTOM_LAN_BASE_URL) or ""
-                    ).strip().rstrip("/"),
-                }
-                if CONF_STAGE_EFFECTS in options:
-                    new_options[CONF_STAGE_EFFECTS] = options[CONF_STAGE_EFFECTS]
+                # Preserve all non-network runtime option blocks (e.g. CONF_ACCESS_SCHEDULE,
+                # CONF_STAGE_EFFECTS) so saving Configure never resets parental schedules or lockdowns.
+                new_options: dict[str, Any] = dict(options)
+                new_options.update(
+                    {
+                        CONF_ALLOW_EXTERNAL_ACCESS: bool(
+                            user_input.get(CONF_ALLOW_EXTERNAL_ACCESS, DEFAULT_ALLOW_EXTERNAL_ACCESS)
+                        ),
+                        CONF_ALLOWED_SUBNETS: normalized_subnets,
+                        CONF_CUSTOM_LAN_BASE_URL: str(
+                            user_input.get(CONF_CUSTOM_LAN_BASE_URL, DEFAULT_CUSTOM_LAN_BASE_URL) or ""
+                        ).strip().rstrip("/"),
+                    }
+                )
                 if new_options[CONF_ALLOW_EXTERNAL_ACCESS] and not was_external:
                     self._pending_options = new_options
                     return await self.async_step_confirm_external()

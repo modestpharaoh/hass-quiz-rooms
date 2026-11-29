@@ -1503,6 +1503,17 @@ class QuizEngine:
 
         return awards
 
+    def _room_age_ranges(self, room: Room) -> list[str]:
+        """Collect unique non-empty pack age_range tags for a room in pack order."""
+        seen: list[str] = []
+        for pid in room.settings.pack_ids:
+            pack = self.pack_registry.get_pack(pid)
+            if pack is not None and pack.age_range:
+                clean = str(pack.age_range).strip()
+                if clean and clean not in seen:
+                    seen.append(clean)
+        return seen
+
     def serialize_public_lobby(self) -> dict[str, Any]:
         """Serialize open public rooms, capacity, and taken global avatars."""
         public_rooms: list[dict[str, Any]] = []
@@ -1515,6 +1526,7 @@ class QuizEngine:
                     "code": room.code,
                     "name": room.settings.room_name,
                     "pack_titles": room.pack_titles,
+                    "age_ranges": self._room_age_ranges(room),
                     "cover_url": room.cover_url,
                     "language": room.pack_language,
                     "rtl": room.pack_rtl,
@@ -1566,6 +1578,7 @@ class QuizEngine:
                     "phase": room.phase,
                     "paused": room.paused,
                     "pack_titles": room.pack_titles,
+                    "age_ranges": self._room_age_ranges(room),
                     "cover_url": room.cover_url,
                     "unique_answers_only": room.settings.unique_answers_only,
                     "difficulty": room.settings.difficulty,
@@ -1739,6 +1752,7 @@ class QuizEngine:
                 "room_name": room.settings.room_name,
                 "pack_ids": list(room.settings.pack_ids),
                 "pack_titles": list(room.pack_titles),
+                "age_ranges": self._room_age_ranges(room),
                 "round_count": room.settings.round_count,
                 "timer_seconds": room.settings.timer_seconds,
                 "answer_mode": room.settings.answer_mode,
