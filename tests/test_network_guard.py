@@ -12,10 +12,16 @@ import pytest
 from custom_components.quizrooms.coordinator import QuizRoomsCoordinator
 from custom_components.quizrooms.network_guard import (
     NetworkGuard,
-    create_network_guard_middleware,
     parse_cidr_list,
 )
-from custom_components.quizrooms.views import QuizRoomsMediaView
+from custom_components.quizrooms.views import (
+    QuizRoomsAssetsView,
+    QuizRoomsCatchAllView,
+    QuizRoomsMediaView,
+    QuizRoomsPlayView,
+    QuizRoomsTVView,
+    QuizRoomsWebSocketView,
+)
 from tests.conftest import FakeRequest, REPO_ROOT
 
 
@@ -140,29 +146,33 @@ def test_cloudflare_tunnel_and_nabu_casa_fail_closed() -> None:
     assert guard.evaluate_request(req_nabu).allowed
 
 
-def test_middleware_guards_play_tv_ws_and_media_endpoints(tmp_path: Path) -> None:
-    guard = NetworkGuard(allow_external_access=False)
-    middleware = create_network_guard_middleware(guard)
-
-    async def ok_handler(_req):
-        return web.Response(status=200, text="OK")
+def test_views_guard_play_tv_ws_media_and_catchall_endpoints(tmp_path: Path) -> None:
+    fake_hass = SimpleNamespace(http=SimpleNamespace(trusted_proxies=[], use_x_forwarded_for=True))
+    coord = QuizRoomsCoordinator(
+        fake_hass,
+        builtin_packs_dir=REPO_ROOT / "custom_components" / "quizrooms" / "packs",
+        custom_packs_dir=tmp_path / "custom",
+        frontend_dir=REPO_ROOT / "custom_components" / "quizrooms" / "frontend",
+    )
 
     async def run() -> None:
-        # Public IP to /quizrooms/play, /tv, /xxx, /media, /ws -> stealth 302 redirect to '/'
+        pack = coord.pack_registry.get_pack("countries_flags")
+        assert pack is not None
+        sample_mid = pack.questions[0].media_id
+        assert sample_mid is not None
+
+        # Public IP to /quizrooms/play, /tv, /assets, /ws, /media, /unknown -> stealth 302 redirect to '/'
         # with empty body and ZERO QuizRooms fingerprint
-        for probe_path in (
-            "/quizrooms/play",
-            "/quizrooms/tv",
-            "/quizrooms/xxx",
-            "/quizrooms/media/abcdef1234567890abcdef12",
-            "/quizrooms/ws",
-        ):
-            req = FakeRequest(
-                path=probe_path,
-                remote="198.51.100.5",
-                headers={"Accept": "text/html"},
-            )
-            resp = await middleware(req, ok_handler)
+        public_probes = [
+            ("/quizrooms/play", lambda: QuizRoomsPlayView(coord).get(FakeRequest(path="/quizrooms/play", remote="198.51.100.5", headers={"Accept": "text/html"}))),
+            ("/quizrooms/tv", lambda: QuizRoomsTVView(coord).get(FakeRequest(path="/quizrooms/tv", remote="198.51.100.5", headers={"Accept": "text/html"}))),
+            ("/quizrooms/assets/css/theme.css", lambda: QuizRoomsAssetsView(coord).get(FakeRequest(path="/quizrooms/assets/css/theme.css", remote="198.51.100.5"), "css/theme.css")),
+            ("/quizrooms/ws", lambda: QuizRoomsWebSocketView(coord).get(FakeRequest(path="/quizrooms/ws", remote="198.51.100.5"))),
+            (f"/quizrooms/media/{sample_mid}", lambda: QuizRoomsMediaView(coord).get(FakeRequest(path=f"/quizrooms/media/{sample_mid}", remote="203.0.113.10"), sample_mid)),
+            ("/quizrooms/unknown_probe", lambda: QuizRoomsCatchAllView(coord).get(FakeRequest(path="/quizrooms/unknown_probe", remote="203.0.113.10"), "unknown_probe")),
+        ]
+        for probe_path, call in public_probes:
+            resp = await call()
             assert resp.status == 302, f"Expected 302 for {probe_path}"
             assert resp.headers.get("Location") == "/"
             body_text = (resp.text or "").lower()
@@ -170,48 +180,8 @@ def test_middleware_guards_play_tv_ws_and_media_endpoints(tmp_path: Path) -> Non
             assert "quizrooms" not in body_text
             assert "local_network_only" not in body_text
 
-        # Admin API & exact /quizrooms sidebar panel route are NOT intercepted by LAN-only middleware
-        req_admin = FakeRequest(path="/quizrooms/api/admin/state", remote="198.51.100.5")
-        resp_admin = await middleware(req_admin, ok_handler)
-        assert resp_admin.status == 200
-        req_panel = FakeRequest(path="/quizrooms", remote="198.51.100.5")
-        resp_panel = await middleware(req_panel, ok_handler)
-        assert resp_panel.status == 200
-
-        # Direct MediaView & CatchAllView checks also stealth-redirect with zero fingerprint
-        fake_hass = SimpleNamespace(http=SimpleNamespace(trusted_proxies=[], use_x_forwarded_for=True))
-        coord = QuizRoomsCoordinator(
-            fake_hass,
-            builtin_packs_dir=REPO_ROOT / "custom_components" / "quizrooms" / "packs",
-            custom_packs_dir=tmp_path / "custom",
-            frontend_dir=REPO_ROOT / "custom_components" / "quizrooms" / "frontend",
-        )
-        from custom_components.quizrooms.views import QuizRoomsCatchAllView
-
-        catchall_resp = await QuizRoomsCatchAllView(coord).get(
-            FakeRequest(path="/quizrooms/unknown_probe", remote="203.0.113.10"),
-            "unknown_probe",
-        )
-        assert catchall_resp.status == 302
-        assert catchall_resp.headers.get("Location") == "/"
-        assert (catchall_resp.text or "") == ""
-
-        media_view = QuizRoomsMediaView(coord)
-        pack = coord.pack_registry.get_pack("countries_flags")
-        assert pack is not None
-        sample_mid = pack.questions[0].media_id
-        assert sample_mid is not None
-
-        # Blocked from public IP -> stealth 302 redirect to '/'
-        blocked_resp = await media_view.get(
-            FakeRequest(path=f"/quizrooms/media/{sample_mid}", remote="203.0.113.10"),
-            sample_mid,
-        )
-        assert blocked_resp.status == 302
-        assert blocked_resp.headers.get("Location") == "/"
-        assert (blocked_resp.text or "") == ""
-
         # Allowed from LAN IP with strict sandbox CSP + nosniff headers
+        media_view = QuizRoomsMediaView(coord)
         ok_resp = await media_view.get(
             FakeRequest(path=f"/quizrooms/media/{sample_mid}", remote="192.168.1.22"),
             sample_mid,

@@ -25,12 +25,12 @@ Read these docs before making architectural changes:
 2. **Strict Home Assistant Non-Blocking Async I/O:**
    - Never call blocking filesystem I/O (`open`, `read_text`, `read_bytes`, `write_text`, `write_bytes`, `iterdir`, `rglob`, `glob`, `mkdir`, `rmtree`) directly inside any `async def` in `custom_components/quizrooms/`.
    - Always offload disk operations via `await coordinator.async_run_in_executor(...)`.
-3. **Frozen `hass.http.app.middlewares` Safety:**
-   - Home Assistant freezes `app.middlewares` once HTTP starts. Always check `app.frozen` / `middlewares.frozen` before inserting middleware, and enforce `_check_network_guard(...)` directly inside every unauthenticated `HomeAssistantView`.
+3. **View-Level `NetworkGuard` Enforcement (Never Mutate `hass.http.app.middlewares`):**
+   - Never insert middleware into `hass.http.app.middlewares` (inserting before Home Assistant's auth middleware breaks `request["hass_user"]` exemptions on `/media` and `/avatar` and risks frozen-list errors). Enforce `_check_network_guard(...)` directly inside every unauthenticated `HomeAssistantView` (with `QuizRoomsCatchAllView` guarding all unknown `/quizrooms/*` paths).
 4. **Security, Sandboxing & LAN-Only Stage Kill Switch:**
    - Keep `NetworkGuard` fail-closed for external/public IPs, untrusted `X-Forwarded-For`, Cloudflare Tunnel (`CF-Connecting-IP`), and Nabu Casa (`X-Hass-Source`).
    - Preserve WebSocket `Origin` (CSWSH) checks, per-socket `session_token` binding, public player ID redaction (`plr_<12-hex>`), private-room TV follow protection, and bounded custom avatar upload checks.
-   - Keep `StageDirector` & HA Event Bus (`quizrooms_phase_changed`, `quizrooms_finale`) strictly disabled whenever `allow_external_access` is `True` (`coordinator.is_stage_events_allowed()`), and require explicit HA Admin room arming (`coordinator.stage_room_code` via `POST /quizrooms/api/admin/stage`) before `StageDirector` invokes any Home Assistant device service (refusing public TV follow of non-staged rooms while a room is armed).
+   - Keep `StageDirector` & HA Event Bus (`quizrooms_phase_changed`, `quizrooms_finale`) strictly disabled whenever `allow_external_access` is `True` (`coordinator.is_stage_events_allowed()`), require explicit HA Admin room arming (`coordinator.stage_room_code` via `POST /quizrooms/api/admin/stage`) before `StageDirector` invokes any Home Assistant device service (refusing public TV follow of non-staged rooms while a room is armed), and keep all 6 mutating/device-acting HA services (`control_room`, `open_tv_dashboard`, `trigger_stage_cue`, `create_room`, `set_day_schedule`, `set_access_override`) registered with `homeassistant.helpers.service.async_register_admin_service` (only read-only `get_active_rooms` and `get_packs` use `hass.services.async_register`).
    - Serve pack media (`/quizrooms/media/{opaque_id}`) and avatars (`/quizrooms/avatar/{kind}/{id}`) with `Content-Security-Policy: default-src 'none'; sandbox` and `X-Content-Type-Options: nosniff`.
    - Preserve ZIP importer defenses against Zip Slip (`..`, backslashes, absolute paths), UNIX symlinks (`stat.S_IFLNK`), disallowed extensions, and streaming Zip Bombs.
    - Never leak upcoming questions or the current question's correct answer in `serialize_room_state()` during `phase == "question"` or `phase == "bonus_wager"`.
@@ -60,7 +60,7 @@ Read these docs before making architectural changes:
 
 ## Testing & Verification Commands
 
-Run these checks after code, frontend, or pack changes (tests run offline using `tests/conftest.py` shims for `aiohttp`, `voluptuous`, and `homeassistant` — currently 84 tests):
+Run these checks after code, frontend, or pack changes (tests run offline using `tests/conftest.py` shims for `aiohttp`, `voluptuous`, and `homeassistant` — currently 86 tests):
 
 ```bash
 # 1. Full unit test suite

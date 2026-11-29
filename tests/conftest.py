@@ -103,7 +103,15 @@ def _install_test_stubs() -> None:
         class HomeAssistantError(Exception):
             pass
 
+        class Unauthorized(HomeAssistantError):
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
+                super().__init__(*args)
+                self.context = kwargs.get("context")
+                self.user_id = kwargs.get("user_id")
+                self.permission = kwargs.get("permission")
+
         ha_exc.HomeAssistantError = HomeAssistantError
+        ha_exc.Unauthorized = Unauthorized
 
         class ConfigFlow:
             def __init_subclass__(cls, **kwargs):
@@ -313,6 +321,47 @@ def _install_test_stubs() -> None:
         ha_event.async_track_state_change_event = async_track_state_change_event
         ha_helpers.event = ha_event
 
+        ha_service = types.ModuleType("homeassistant.helpers.service")
+
+        def async_register_admin_service(
+            hass: Any,
+            domain: str,
+            service: str,
+            service_func: Any,
+            schema: Any = None,
+            supports_response: Any = None,
+        ) -> None:
+            async def admin_handler(call: Any) -> Any:
+                ctx = getattr(call, "context", None)
+                user_id = getattr(ctx, "user_id", None) if ctx is not None else None
+                if user_id is not None:
+                    auth = getattr(hass, "auth", None)
+                    user = None
+                    if auth is not None and hasattr(auth, "async_get_user"):
+                        user = await auth.async_get_user(user_id)
+                    if user is None or not getattr(user, "is_admin", False):
+                        raise Unauthorized(context=ctx, user_id=user_id, permission="admin")
+                return await service_func(call)
+
+            if hasattr(hass.services, "admin_services"):
+                hass.services.admin_services.add((domain, service))
+            if supports_response is not None:
+                try:
+                    hass.services.async_register(
+                        domain,
+                        service,
+                        admin_handler,
+                        schema=schema,
+                        supports_response=supports_response,
+                    )
+                    return
+                except TypeError:
+                    pass
+            hass.services.async_register(domain, service, admin_handler, schema=schema)
+
+        ha_service.async_register_admin_service = async_register_admin_service
+        ha_helpers.service = ha_service
+
         ha_num.NumberEntity = NumberEntity
         ha_num.NumberMode = NumberMode
         ha_sens.SensorEntity = SensorEntity
@@ -362,6 +411,7 @@ def _install_test_stubs() -> None:
             ("homeassistant.helpers.selector", ha_sel),
             ("homeassistant.helpers.storage", ha_store),
             ("homeassistant.helpers.event", ha_event),
+            ("homeassistant.helpers.service", ha_service),
         ]:
             sys.modules[name] = mod
 

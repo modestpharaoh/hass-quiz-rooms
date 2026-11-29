@@ -1053,38 +1053,45 @@ class QuizRoomsCoordinator:
         self._sync_playtime_tracker()
 
     async def async_shutdown(self) -> None:
-        if self._cleanup_task is not None:
-            self._cleanup_task.cancel()
-            try:
-                await self._cleanup_task
-            except asyncio.CancelledError:
-                pass
-            self._cleanup_task = None
+        current = asyncio.current_task()
+        to_await: list[asyncio.Task[Any]] = []
 
-        self._cancel_task_safe(self._schedule_boundary_task)
+        def _collect_and_cancel(task: asyncio.Task[Any] | None) -> None:
+            if task is not None and not task.done() and task is not current:
+                task.cancel()
+                to_await.append(task)
+
+        _collect_and_cancel(self._cleanup_task)
+        self._cleanup_task = None
+        _collect_and_cancel(self._schedule_boundary_task)
         self._schedule_boundary_task = None
         for task in list(self._schedule_event_tasks):
-            self._cancel_task_safe(task)
+            _collect_and_cancel(task)
         self._schedule_event_tasks.clear()
-        self._cancel_task_safe(self._playtime_task)
+        _collect_and_cancel(self._playtime_task)
         self._playtime_task = None
         self._flush_elapsed_playtime()
         self._playtime_last_mono = None
-        self._cancel_task_safe(self._finale_close_task)
+        _collect_and_cancel(self._finale_close_task)
         self._finale_close_task = None
         self._unsub_ha_schedule_listener()
         await self.access_schedule.async_save_runtime(force=True)
 
         for task in list(self._room_timers.values()):
-            task.cancel()
+            _collect_and_cancel(task)
         self._room_timers.clear()
 
         for task in list(self._warning_timers.values()):
-            task.cancel()
+            _collect_and_cancel(task)
         self._warning_timers.clear()
         self._last_try_again_event_at.clear()
         self.stage_room_code = None
-        self._cancel_stage_auto_return()
+        _collect_and_cancel(self._stage_auto_return_task)
+        self._stage_auto_return_task = None
+        self._stage_auto_return_at = None
+
+        if to_await:
+            await asyncio.gather(*to_await, return_exceptions=True)
 
         await self.stage_director.async_shutdown()
 

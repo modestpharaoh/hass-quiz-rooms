@@ -23,6 +23,7 @@ from .const import (
     ACCESS_STATE_CLOSED,
     DOMAIN,
     LOCKDOWN_SCOPE_ALL,
+    LOCKDOWN_SCOPE_KIDS_ONLY,
     MAX_JSON_BODY_BYTES,
     MAX_MULTIPART_PARTS,
     MAX_UPLOAD_BYTES,
@@ -234,20 +235,65 @@ def _read_asset_sync(frontend_dir: Path, filepath: str) -> tuple[bytes, str] | N
 
 
 class _QuizRoomsBaseView(HomeAssistantView):
-    """Base view that resolves the active QuizRoomsCoordinator cleanly across reloads."""
+    """Base view resolving the live QuizRoomsCoordinator without pinning stale instances on reload."""
 
-    def __init__(self, coordinator: QuizRoomsCoordinator) -> None:
-        self._fallback_coordinator = coordinator
+    def __init__(
+        self,
+        coordinator: QuizRoomsCoordinator | None = None,
+        *,
+        bind_hass: Any | None = None,
+    ) -> None:
+        if bind_hass is not None:
+            self._hass = bind_hass
+            self._direct_coordinator: QuizRoomsCoordinator | None = None
+        else:
+            self._hass = getattr(coordinator, "hass", None)
+            self._direct_coordinator = coordinator
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        for method_name in ("get", "post", "put", "delete", "head"):
+            orig = cls.__dict__.get(method_name)
+            if orig is None or getattr(orig, "_qr_wrapped", False):
+                continue
+
+            def _make_wrapper(fn: Any) -> Any:
+                async def _wrapped(self: _QuizRoomsBaseView, request: web.Request, *args: Any, **kw: Any) -> web.StreamResponse:
+                    if self._direct_coordinator is None and self._resolve_live_coordinator() is None:
+                        if getattr(self, "requires_auth", False):
+                            if denied := _require_ha_admin(request):
+                                return denied
+                            return web.json_response(
+                                {
+                                    "error": "integration_not_loaded",
+                                    "message": "QuizRooms integration is not currently loaded.",
+                                },
+                                status=503,
+                            )
+                        return build_stealth_redirect_response()
+                    return await fn(self, request, *args, **kw)
+
+                _wrapped._qr_wrapped = True  # type: ignore[attr-defined]
+                return _wrapped
+
+            setattr(cls, method_name, _make_wrapper(orig))
+
+    def _resolve_live_coordinator(self) -> QuizRoomsCoordinator | None:
+        hass_data = getattr(self._hass, "data", None)
+        if isinstance(hass_data, dict):
+            domain_bucket = hass_data.get(DOMAIN)
+            if isinstance(domain_bucket, dict):
+                live = domain_bucket.get("coordinator")
+                if live is not None:
+                    return live
+        return self._direct_coordinator
 
     @property
     def coordinator(self) -> QuizRoomsCoordinator:
-        hass = getattr(self._fallback_coordinator, "hass", None)
-        hass_data = getattr(hass, "data", None)
-        if isinstance(hass_data, dict):
-            live = hass_data.get(DOMAIN, {}).get("coordinator")
-            if live is not None:
-                return live
-        return self._fallback_coordinator
+        live = self._resolve_live_coordinator()
+        if live is None:
+            raise RuntimeError("QuizRooms coordinator is not loaded.")
+        return live
 
 
 # ---------------------------------------------------------------------------
@@ -1698,31 +1744,35 @@ class QuizRoomsCatchAllView(_QuizRoomsBaseView):
 
 
 def register_views(hass: Any, coordinator: QuizRoomsCoordinator) -> None:
-    """Register all QuizRooms HTTP and WebSocket views on Home Assistant."""
+    """Register all QuizRooms HTTP and WebSocket views on Home Assistant.
+
+    Views bind to `hass` rather than holding a strong reference to `coordinator` so
+    config-entry reloads garbage-collect old coordinators cleanly and unloads disable routes.
+    """
     views = [
-        QuizRoomsPlayView(coordinator),
-        QuizRoomsTVView(coordinator),
-        QuizRoomsAssetsView(coordinator),
-        QuizRoomsMediaView(coordinator),
-        QuizRoomsAvatarView(coordinator),
-        QuizRoomsPublicBootstrapView(coordinator),
-        QuizRoomsPublicAvatarUploadView(coordinator),
-        QuizRoomsPublicTVModeView(coordinator),
-        QuizRoomsWebSocketView(coordinator),
-        QuizRoomsAdminPanelJSView(coordinator),
-        QuizRoomsSidebarIconJSView(coordinator),
-        QuizRoomsAdminStateView(coordinator),
+        QuizRoomsPlayView(bind_hass=hass),
+        QuizRoomsTVView(bind_hass=hass),
+        QuizRoomsAssetsView(bind_hass=hass),
+        QuizRoomsMediaView(bind_hass=hass),
+        QuizRoomsAvatarView(bind_hass=hass),
+        QuizRoomsPublicBootstrapView(bind_hass=hass),
+        QuizRoomsPublicAvatarUploadView(bind_hass=hass),
+        QuizRoomsPublicTVModeView(bind_hass=hass),
+        QuizRoomsWebSocketView(bind_hass=hass),
+        QuizRoomsAdminPanelJSView(bind_hass=hass),
+        QuizRoomsSidebarIconJSView(bind_hass=hass),
+        QuizRoomsAdminStateView(bind_hass=hass),
         QuizRoomsAdminPackTemplateView(),
-        QuizRoomsAdminPackImportView(coordinator),
-        QuizRoomsAdminPackPreviewView(coordinator),
-        QuizRoomsAdminPackDeleteView(coordinator),
-        QuizRoomsAdminRoomActionView(coordinator),
-        QuizRoomsAdminTVView(coordinator),
-        QuizRoomsAdminTVOpenView(coordinator),
-        QuizRoomsAdminStageView(coordinator),
-        QuizRoomsAdminScheduleView(coordinator),
-        QuizRoomsAdminScheduleOverrideView(coordinator),
-        QuizRoomsCatchAllView(coordinator),
+        QuizRoomsAdminPackImportView(bind_hass=hass),
+        QuizRoomsAdminPackPreviewView(bind_hass=hass),
+        QuizRoomsAdminPackDeleteView(bind_hass=hass),
+        QuizRoomsAdminRoomActionView(bind_hass=hass),
+        QuizRoomsAdminTVView(bind_hass=hass),
+        QuizRoomsAdminTVOpenView(bind_hass=hass),
+        QuizRoomsAdminStageView(bind_hass=hass),
+        QuizRoomsAdminScheduleView(bind_hass=hass),
+        QuizRoomsAdminScheduleOverrideView(bind_hass=hass),
+        QuizRoomsCatchAllView(bind_hass=hass),
     ]
     for view in views:
         hass.http.register_view(view)

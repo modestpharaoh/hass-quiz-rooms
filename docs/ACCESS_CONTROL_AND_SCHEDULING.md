@@ -173,7 +173,8 @@ Included in `GET /quizrooms/api/public/bootstrap`, WS `hello`, WS `lobby_update`
 | `WS join_room` | Allowed | Reconnects to running games allowed; new joins blocked | Error `quizrooms_closed` | Blocked for kids rooms |
 | `WS start_game` / `play_again` | Allowed | Error `quizrooms_closing` | Error `quizrooms_closed` | Blocked for kids rooms |
 | `WS submit_answer` / `next_step` / `submit_bonus_wager` | Allowed | Allowed for `in_progress` rooms | Error `quizrooms_closed` | Allowed for general rooms |
-| `HA quizrooms.create_room` | Allowed | Blocked unless `bypass_schedule: true` | Blocked unless `bypass_schedule: true` | Blocked for kids rooms unless `bypass_schedule: true` |
+| `HA quizrooms.create_room` *(HA Admin)* | Allowed | Blocked unless `bypass_schedule: true` | Blocked unless `bypass_schedule: true` | Blocked for kids rooms unless `bypass_schedule: true` |
+| `HA quizrooms.set_day_schedule` & `set_access_override` *(HA Admin)* | **HA Admin Only** | **HA Admin Only** | **HA Admin Only** | **HA Admin Only** |
 | `POST /quizrooms/api/admin/schedule` & `/override` | **Always Allowed (HA Admin)** | **Always Allowed (HA Admin)** | **Always Allowed (HA Admin)** | **Always Allowed (HA Admin)** |
 
 ---
@@ -192,7 +193,7 @@ Included in `GET /quizrooms/api/public/bootstrap`, WS `hello`, WS `lobby_update`
 
 ## 7. Security & LAN-Only Invariants
 
-- **Admin Auth Required:** `/quizrooms/api/admin/schedule` and `/quizrooms/api/admin/schedule/override` enforce `requires_auth = True` + `_require_ha_admin(request)` (`403` for non-admin HA users).
+- **Admin Auth Required (HTTP & HA Services):** `/quizrooms/api/admin/schedule` and `/quizrooms/api/admin/schedule/override` enforce `requires_auth = True` + `_require_ha_admin(request)` (`403` for non-admin HA users), and all 6 mutating/device-acting HA services (`set_day_schedule`, `set_access_override`, `create_room`, `control_room`, `open_tv_dashboard`, `trigger_stage_cue`) are registered via `homeassistant.helpers.service.async_register_admin_service` so non-admin HA accounts (e.g., kids) receive `Unauthorized` if they attempt to lift schedules or trigger devices.
 - **Stage Lights Restored on Lockdown:** Closing rooms due to Master Switch OFF, schedule close, or daily limit automatically disarms `stage_room_code`, cancels active stage pulses, and restores snapshotted lights.
 - **LAN-Only Event Bus Gate:** `quizrooms_availability_changed` and `quizrooms_closing_soon` are strictly gated behind `coordinator.is_stage_events_allowed()` (`allow_external_access == False`).
 - **Verified by Automated Tests:** Full coverage in `tests/test_access_schedule.py` (window math, precedence, midnight rollover, `Store` restart persistence, graceful vs. immediate close, `kids_only` scope, `423` HTTP & WS enforcement, HA `schedule.*` tracking, input/XSS hardening, and zero-leak unload).

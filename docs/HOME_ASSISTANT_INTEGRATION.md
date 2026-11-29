@@ -75,16 +75,18 @@ Every Home Assistant capability in QuizRooms has **one canonical home** to avoid
 
 ## 3. Custom Actions / Services Reference (8 Actions)
 
-| Action | Response Mode | Parameters | Purpose & Security Notes |
-| --- | --- | --- | --- |
-| **`quizrooms.control_room`** | None | `room_code`, `action` (`start` \| `pause` \| `resume` \| `toggle_pause` \| `next_step` \| `play_again` \| `close`), optional `reason` | Unified lifecycle command for active rooms (ideal for physical Zigbee/BLE couch clickers). |
-| **`quizrooms.open_tv_dashboard`** | None | `entity_id` (`media_player`), optional `url` | Launch `/quizrooms/tv` on connected LG webOS, Android TV / Google TV, or Samsung Smart TVs. |
-| **`quizrooms.trigger_stage_cue`** | None | `effect` (`amber_countdown` \| `reveal_green` \| `reveal_red` \| `test_speaker` \| `restore_lights`), optional `language` | Fire an immediate Stage Effects cue (strictly blocked with `HomeAssistantError` in External Access mode). |
-| **`quizrooms.get_active_rooms`** | `SupportsResponse.ONLY` | Optional filters: `status`, `visibility`, `kids_mode` | Returns `{active_count, max_rooms, room_codes, stage_room_code, tv, rooms}` (redacted — zero `host_token` or `session_token` leakage). |
-| **`quizrooms.get_packs`** | `SupportsResponse.ONLY` | Optional filters: `language`, `audience` (`all`/`standard`/`kids`), `open_ended` | Returns `{count, pack_ids, packs}`. |
-| **`quizrooms.create_room`** | `SupportsResponse.OPTIONAL` | `pack_ids`, optional `room_name`, `host_nickname`, `round_count`, `timer_seconds`, `difficulty`, `visibility`, `kids_mode`, `kids_try_again`, `kids_auto_advance`, `bonus_round`, `arm_stage`, `follow_on_tv`, `tv_entity_id`, `bypass_schedule` (default `false`) | One-tap automated room launcher returning `{room_code, room_name, join_url, tv_url, stage_armed}` (never returns `host_token`). Respects access schedule unless `bypass_schedule: true`. |
-| **`quizrooms.set_day_schedule`** | None | `day` (`mon`..`sun` \| `weekdays` \| `weekend` \| `all`), optional `enabled`, optional `windows` (`[{start, end}]`, max 3) | Programmatically update per-day open windows (e.g., school holiday automations). |
-| **`quizrooms.set_access_override`** | None | `mode` (`open_for` \| `close_for` \| `clear`), optional `duration_minutes` (`5–720`), optional `custom_message` (max 160 chars) | Grant temporary bonus open time, temporarily lock QuizRooms, or clear an active override. |
+> **Authorization Model:** All **6 mutating / device-acting actions** (`control_room`, `open_tv_dashboard`, `trigger_stage_cue`, `create_room`, `set_day_schedule`, `set_access_override`) are registered with Home Assistant's `async_register_admin_service`, requiring an **HA Admin** user (or an internal automation/script context) so non-admin accounts cannot lift parental schedules, bypass lockdowns, or drive smart-home devices. The **2 read-only query actions** (`get_active_rooms`, `get_packs`) remain available to any authenticated HA user.
+
+| Action | Access | Response Mode | Parameters | Purpose & Security Notes |
+| --- | --- | --- | --- | --- |
+| **`quizrooms.control_room`** | **HA Admin** | None | `room_code`, `action` (`start` \| `pause` \| `resume` \| `toggle_pause` \| `next_step` \| `play_again` \| `close`), optional `reason` | Unified lifecycle command for active rooms (ideal for physical Zigbee/BLE couch clickers). |
+| **`quizrooms.open_tv_dashboard`** | **HA Admin** | None | `entity_id` (`media_player`), optional `url` | Launch `/quizrooms/tv` on connected LG webOS, Android TV / Google TV, or Samsung Smart TVs. |
+| **`quizrooms.trigger_stage_cue`** | **HA Admin** | None | `effect` (`amber_countdown` \| `reveal_green` \| `reveal_red` \| `test_speaker` \| `restore_lights`), optional `language` | Fire an immediate Stage Effects cue (strictly blocked with `HomeAssistantError` in External Access mode). |
+| **`quizrooms.get_active_rooms`** | Any HA User (Read-Only) | `SupportsResponse.ONLY` | Optional filters: `status`, `visibility`, `kids_mode` | Returns `{active_count, max_rooms, room_codes, stage_room_code, tv, rooms}` (redacted — zero `host_token` or `session_token` leakage). |
+| **`quizrooms.get_packs`** | Any HA User (Read-Only) | `SupportsResponse.ONLY` | Optional filters: `language`, `audience` (`all`/`standard`/`kids`), `open_ended` | Returns `{count, pack_ids, packs}`. |
+| **`quizrooms.create_room`** | **HA Admin** | `SupportsResponse.OPTIONAL` | `pack_ids`, optional `room_name`, `host_nickname`, `round_count`, `timer_seconds`, `difficulty`, `visibility`, `kids_mode`, `kids_try_again`, `kids_auto_advance`, `bonus_round`, `arm_stage`, `follow_on_tv`, `tv_entity_id`, `bypass_schedule` (default `false`) | One-tap automated room launcher returning `{room_code, room_name, join_url, tv_url, stage_armed}` (never returns `host_token`). Respects access schedule unless `bypass_schedule: true`. |
+| **`quizrooms.set_day_schedule`** | **HA Admin** | None | `day` (`mon`..`sun` \| `weekdays` \| `weekend` \| `all`), optional `enabled`, optional `windows` (`[{start, end}]`, max 3) | Programmatically update per-day open windows (e.g., school holiday automations). |
+| **`quizrooms.set_access_override`** | **HA Admin** | None | `mode` (`open_for` \| `close_for` \| `clear`), optional `duration_minutes` (`5–720`), optional `custom_message` (max 160 chars) | Grant temporary bonus open time, temporarily lock QuizRooms, or clear an active override. |
 
 ---
 

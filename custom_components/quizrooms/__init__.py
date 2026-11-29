@@ -11,6 +11,7 @@ from homeassistant.components import frontend, panel_custom
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.service import async_register_admin_service
 import homeassistant.core as ha_core
 
 from .access_schedule import AccessDeniedError, AccessScheduleError
@@ -42,7 +43,6 @@ from .const import (
 )
 from .coordinator import QuizRoomsCoordinator
 from .engine import EngineError
-from .network_guard import create_network_guard_middleware
 from .stage_effects import StageEffectError
 from .tv_launcher import TVLaunchError, async_open_tv_dashboard_on_player
 from .views import register_views
@@ -154,25 +154,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     domain_data["coordinator"] = coordinator
     domain_data["entry_id"] = entry.entry_id
 
-    # Attach aiohttp middleware only if app is not yet frozen (HA freezes hass.http.app
-    # once HTTP starts; all unauthenticated QuizRooms views also enforce NetworkGuard directly).
-    if not domain_data.get("middleware_registered"):
-        app = getattr(getattr(hass, "http", None), "app", None)
-        middlewares = getattr(app, "middlewares", None)
-        is_frozen = bool(getattr(app, "frozen", False) or getattr(middlewares, "frozen", False))
-        if middlewares is not None and not is_frozen:
-            middleware = create_network_guard_middleware(
-                lambda: hass.data.get(DOMAIN, {}).get("coordinator")
-            )
-            try:
-                middlewares.insert(0, middleware)
-                domain_data["middleware_registered"] = True
-            except RuntimeError:
-                _LOGGER.debug(
-                    "hass.http.app.middlewares is frozen; relying on view-level NetworkGuard enforcement."
-                )
-
-    # Register HTTP views & WebSocket endpoint once (views dynamically resolve live coordinator)
+    # Register HTTP views & WebSocket endpoint once (views dynamically resolve live coordinator
+    # and enforce NetworkGuard / HA auth directly after Home Assistant's own auth middleware).
     if not domain_data.get("views_registered"):
         register_views(hass, coordinator)
         domain_data["views_registered"] = True
@@ -205,8 +188,28 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         config={"domain": DOMAIN},
     )
 
-    # Register streamlined HA Actions (Services)
-    def _register_service(
+    # Register streamlined HA Actions (Services):
+    # - Mutating / device-acting services require HA Admin via async_register_admin_service.
+    # - Read-only query services (get_active_rooms, get_packs) remain available to any HA user.
+    def _register_admin_service(
+        service_name: str, handler: Any, schema: vol.Schema, supports_response: Any = None
+    ) -> None:
+        if supports_response is not None:
+            try:
+                async_register_admin_service(
+                    hass,
+                    DOMAIN,
+                    service_name,
+                    handler,
+                    schema=schema,
+                    supports_response=supports_response,
+                )
+                return
+            except TypeError:
+                pass
+        async_register_admin_service(hass, DOMAIN, service_name, handler, schema=schema)
+
+    def _register_public_service(
         service_name: str, handler: Any, schema: vol.Schema, supports_response: Any = None
     ) -> None:
         if supports_response is not None:
@@ -268,6 +271,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             raise HomeAssistantError(err.message) from err
 
     async def handle_get_active_rooms(call: ServiceCall) -> dict[str, Any]:
+        is_caller_admin = True
+        ctx = getattr(call, "context", None)
+        user_id = getattr(ctx, "user_id", None) if ctx is not None else None
+        if user_id is not None:
+            auth = getattr(hass, "auth", None)
+            user = await auth.async_get_user(user_id) if (auth is not None and hasattr(auth, "async_get_user")) else None
+            is_caller_admin = bool(user is not None and getattr(user, "is_admin", False))
+
         status_filter = str(call.data.get("status") or "all").strip().lower()
         vis_filter = str(call.data.get("visibility") or "all").strip().lower()
         kids_filter = call.data.get("kids_mode")
@@ -277,8 +288,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             if coordinator.tv_state.mode == TV_MODE_FOLLOW
             else None
         )
+        all_admin_rooms = coordinator.engine.serialize_admin_rooms()
+        private_codes = {r["code"] for r in all_admin_rooms if r.get("visibility") != "public"}
         rooms_out: list[dict[str, Any]] = []
-        for r in coordinator.engine.serialize_admin_rooms():
+        for r in all_admin_rooms:
+            if not is_caller_admin and r.get("visibility") != "public":
+                continue
             if status_filter != "all" and r.get("status") != status_filter:
                 continue
             if vis_filter != "all" and r.get("visibility") != vis_filter:
@@ -289,12 +304,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             entry_dict["stage_active"] = bool(armed_code and r.get("code") == armed_code)
             entry_dict["is_tv_followed"] = bool(tv_followed_code and r.get("code") == tv_followed_code)
             rooms_out.append(entry_dict)
+
+        tv_dict = coordinator.serialize_tv_state()
+        visible_armed_code = armed_code
+        if not is_caller_admin:
+            if visible_armed_code in private_codes:
+                visible_armed_code = None
+                tv_dict["stage_room_code"] = None
+            if tv_dict.get("room_code") in private_codes:
+                tv_dict["room_code"] = None
+
         return {
             "active_count": len(rooms_out),
             "max_rooms": coordinator.engine.max_rooms,
             "room_codes": [r["code"] for r in rooms_out],
-            "stage_room_code": armed_code,
-            "tv": coordinator.serialize_tv_state(),
+            "stage_room_code": visible_armed_code,
+            "tv": tv_dict,
             "rooms": rooms_out,
         }
 
@@ -421,14 +446,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     sr_only = getattr(_SUPPORTS_RESPONSE, "ONLY", None)
     sr_optional = getattr(_SUPPORTS_RESPONSE, "OPTIONAL", None)
 
-    _register_service(SERVICE_CONTROL_ROOM, handle_control_room, SCHEMA_CONTROL_ROOM)
-    _register_service(SERVICE_OPEN_TV_DASHBOARD, handle_open_tv_dashboard, SCHEMA_OPEN_TV_DASHBOARD)
-    _register_service(SERVICE_TRIGGER_STAGE_CUE, handle_trigger_stage_cue, SCHEMA_TRIGGER_STAGE_CUE)
-    _register_service(SERVICE_GET_ACTIVE_ROOMS, handle_get_active_rooms, SCHEMA_GET_ACTIVE_ROOMS, sr_only)
-    _register_service(SERVICE_GET_PACKS, handle_get_packs, SCHEMA_GET_PACKS, sr_only)
-    _register_service(SERVICE_CREATE_ROOM, handle_create_room, SCHEMA_CREATE_ROOM, sr_optional)
-    _register_service(SERVICE_SET_DAY_SCHEDULE, handle_set_day_schedule, SCHEMA_SET_DAY_SCHEDULE)
-    _register_service(SERVICE_SET_ACCESS_OVERRIDE, handle_set_access_override, SCHEMA_SET_ACCESS_OVERRIDE)
+    _register_admin_service(SERVICE_CONTROL_ROOM, handle_control_room, SCHEMA_CONTROL_ROOM)
+    _register_admin_service(SERVICE_OPEN_TV_DASHBOARD, handle_open_tv_dashboard, SCHEMA_OPEN_TV_DASHBOARD)
+    _register_admin_service(SERVICE_TRIGGER_STAGE_CUE, handle_trigger_stage_cue, SCHEMA_TRIGGER_STAGE_CUE)
+    _register_public_service(SERVICE_GET_ACTIVE_ROOMS, handle_get_active_rooms, SCHEMA_GET_ACTIVE_ROOMS, sr_only)
+    _register_public_service(SERVICE_GET_PACKS, handle_get_packs, SCHEMA_GET_PACKS, sr_only)
+    _register_admin_service(SERVICE_CREATE_ROOM, handle_create_room, SCHEMA_CREATE_ROOM, sr_optional)
+    _register_admin_service(SERVICE_SET_DAY_SCHEDULE, handle_set_day_schedule, SCHEMA_SET_DAY_SCHEDULE)
+    _register_admin_service(SERVICE_SET_ACCESS_OVERRIDE, handle_set_access_override, SCHEMA_SET_ACCESS_OVERRIDE)
 
     # Dynamic OptionsFlow update listener (no restart required)
     async def _async_options_updated(hass_inst: HomeAssistant, updated_entry: ConfigEntry) -> None:
