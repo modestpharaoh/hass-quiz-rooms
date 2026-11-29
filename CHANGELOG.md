@@ -6,9 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
-## [1.5.1] - 2026-11-29
+## [1.6.0] - 2026-11-29
 
-HACS Default security & reliability patch release.
+HACS Default security, reliability & memory-lifecycle release.
 
 ### Security & Fixed
 - **Admin-Only Mutating Home Assistant Services (`__init__.py`):** Registered all 6 mutating / device-acting actions (`control_room`, `open_tv_dashboard`, `trigger_stage_cue`, `create_room`, `set_day_schedule`, `set_access_override`) via `homeassistant.helpers.service.async_register_admin_service` so non-admin HA accounts cannot lift parental schedules, bypass lockdowns, or drive smart-home devices; the 2 read-only query actions (`get_active_rooms`, `get_packs`) remain open to all HA users.
