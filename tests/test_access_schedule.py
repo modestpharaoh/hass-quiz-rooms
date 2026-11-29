@@ -584,8 +584,11 @@ def test_options_flow_preserves_access_schedule_and_lockdown(tmp_path: Path) -> 
     asyncio.run(run())
 
 
-def test_kids_only_lockdown_bypass_vectors_blocked(tmp_path: Path) -> None:
-    """Block kids_only bypasses via omitted pack_ids, partial/string update_settings, and tv_set_mode."""
+def test_kids_only_lockdown_bypass_vectors_blocked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Block kids_only bypasses via omitted pack_ids, partial/string update_settings, and tv_set_mode,
+    and verify TV bootstrap + WS hello succeed when following a room during kids_only lockdown."""
+    import custom_components.quizrooms.views as views_mod
+
     hass = _FakeHass(tmp_path)
     entry = _FakeEntry()
     clock = _MutableClock(datetime(2026, 11, 23, 21, 0, tzinfo=timezone.utc))  # Monday 21:00 (closed)
@@ -684,6 +687,65 @@ def test_kids_only_lockdown_bypass_vectors_blocked(tmp_path: Path) -> None:
         )
         assert tv_ws.sent[-1]["type"] == "error"
         assert tv_ws.sent[-1]["code"] == "quizrooms_closed"
+
+        # Vector D (Regression for missing LOCKDOWN_SCOPE_KIDS_ONLY import in views.py):
+        # GET /api/public/bootstrap and WS /ws?role=tv hello must succeed cleanly (no NameError 500)
+        # when TV is following either a general room or an admin-followed kids room during kids_only lockdown.
+        class _FakeHandshakeWS:
+            last_sent: list[dict[str, Any]] = []
+
+            def __init__(self, **_kwargs: Any) -> None:
+                self.sent: list[dict[str, Any]] = []
+                _FakeHandshakeWS.last_sent = self.sent
+
+            async def prepare(self, _request: Any) -> None:
+                return None
+
+            async def send_json(self, payload: dict[str, Any]) -> None:
+                self.sent.append(payload)
+
+            async def close(self) -> None:
+                return None
+
+            def __aiter__(self) -> Any:
+                return self
+
+            async def __anext__(self) -> Any:
+                raise StopAsyncIteration
+
+        monkeypatch.setattr(views_mod.web, "WebSocketResponse", _FakeHandshakeWS)
+
+        boot_view = QuizRoomsPublicBootstrapView(coord)
+        # 1. TV currently follows general room (gen_code) -> bootstrap & WS hello return gen_code
+        boot_gen = await boot_view.get(FakeRequest(path="/quizrooms/api/public/bootstrap", remote="192.168.1.30"))
+        assert boot_gen.status == 200
+        boot_gen_data = json.loads(boot_gen.text or "{}")
+        assert boot_gen_data["room"] is not None
+        assert boot_gen_data["room"]["code"] == gen_code
+
+        ws_req = FakeRequest(
+            path="/quizrooms/ws",
+            remote="192.168.1.30",
+            host="192.168.1.10:8123",
+            headers={"Origin": "http://192.168.1.10:8123"},
+            query={"role": "tv"},
+        )
+        await ws_view.get(ws_req)
+        assert _FakeHandshakeWS.last_sent and _FakeHandshakeWS.last_sent[0]["type"] == "hello"
+        assert _FakeHandshakeWS.last_sent[0]["room"]["code"] == gen_code
+        assert len(coord._ws_clients) == 0
+
+        # 2. TV follows kids room (admin-set) during kids_only lockdown -> bootstrap & WS hello return room=None
+        await coord.async_set_tv_mode(mode="follow", room_code=kids_code, is_admin=True)
+        boot_kids = await boot_view.get(FakeRequest(path="/quizrooms/api/public/bootstrap", remote="192.168.1.30"))
+        assert boot_kids.status == 200
+        boot_kids_data = json.loads(boot_kids.text or "{}")
+        assert boot_kids_data["room"] is None
+
+        await ws_view.get(ws_req)
+        assert _FakeHandshakeWS.last_sent and _FakeHandshakeWS.last_sent[0]["type"] == "hello"
+        assert _FakeHandshakeWS.last_sent[0]["room"] is None
+        assert len(coord._ws_clients) == 0
 
         assert await async_unload_entry(hass, entry) is True
 
