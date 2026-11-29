@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.helpers.device_registry import DeviceEntryType
 
 from custom_components.quizrooms import async_setup_entry, async_unload_entry
@@ -59,6 +59,7 @@ class _FakeStates:
 class _FakeServices:
     def __init__(self) -> None:
         self.registered: dict[tuple[str, str], Any] = {}
+        self.admin_services: set[tuple[str, str]] = set()
         self.supports_response: dict[tuple[str, str], Any] = {}
         self.calls: list[tuple[str, str, dict[str, Any]]] = []
 
@@ -78,6 +79,7 @@ class _FakeServices:
 
     def async_remove(self, domain: str, service: str) -> None:
         self.registered.pop((domain, service), None)
+        self.admin_services.discard((domain, service))
         self.supports_response.pop((domain, service), None)
 
     async def async_call(
@@ -85,10 +87,27 @@ class _FakeServices:
     ) -> None:
         self.calls.append((domain, service, dict(data)))
 
-    async def invoke(self, service: str, data: dict[str, Any] | None = None) -> Any:
+    async def invoke(
+        self,
+        service: str,
+        data: dict[str, Any] | None = None,
+        *,
+        context: Any | None = None,
+    ) -> Any:
         handler, schema = self.registered[(DOMAIN, service)]
         validated = schema(data or {}) if callable(schema) else dict(data or {})
-        return await handler(SimpleNamespace(data=validated))
+        return await handler(SimpleNamespace(data=validated, context=context))
+
+
+class _FakeAuth:
+    def __init__(self) -> None:
+        self._users: dict[str, Any] = {
+            "admin_user": SimpleNamespace(id="admin_user", is_admin=True),
+            "kid_user": SimpleNamespace(id="kid_user", is_admin=False),
+        }
+
+    async def async_get_user(self, user_id: str) -> Any | None:
+        return self._users.get(user_id)
 
 
 class _FakeConfigEntries:
@@ -117,6 +136,7 @@ class _FakeHass:
         )
         self.states = _FakeStates(states)
         self.services = _FakeServices()
+        self.auth = _FakeAuth()
         self.config_entries = _FakeConfigEntries()
         self.bus = SimpleNamespace(async_fire=lambda _e, _d: None)
         self.http = SimpleNamespace(
@@ -560,5 +580,77 @@ def test_services_yaml_hassfest_schema_and_selector_coercion(tmp_path: Path) -> 
             )
 
         assert await async_unload_entry(hass, entry) is True
+
+    asyncio.run(run())
+
+
+def test_admin_only_services_reject_non_admin_users(tmp_path: Path) -> None:
+    """All 6 mutating/device-acting services require HA Admin; 2 read-only queries allow any user."""
+    hass = _FakeHass(tmp_path)
+    entry = _FakeEntry()
+
+    async def run() -> None:
+        assert await async_setup_entry(hass, entry) is True
+        coord = hass.data[DOMAIN]["coordinator"]
+
+        expected_admin = {
+            (DOMAIN, SERVICE_CONTROL_ROOM),
+            (DOMAIN, SERVICE_OPEN_TV_DASHBOARD),
+            (DOMAIN, SERVICE_TRIGGER_STAGE_CUE),
+            (DOMAIN, SERVICE_CREATE_ROOM),
+            (DOMAIN, SERVICE_SET_DAY_SCHEDULE),
+            (DOMAIN, SERVICE_SET_ACCESS_OVERRIDE),
+        }
+        assert hass.services.admin_services == expected_admin
+        assert (DOMAIN, SERVICE_GET_ACTIVE_ROOMS) not in hass.services.admin_services
+        assert (DOMAIN, SERVICE_GET_PACKS) not in hass.services.admin_services
+
+        # Lock QuizRooms via parent admin so we can verify a child's non-admin account cannot unlock it
+        admin_ctx = SimpleNamespace(user_id="admin_user")
+        kid_ctx = SimpleNamespace(user_id="kid_user")
+
+        await hass.services.invoke(
+            SERVICE_SET_ACCESS_OVERRIDE,
+            {"mode": "close_for", "duration_minutes": 60, "custom_message": "Homework time"},
+            context=admin_ctx,
+        )
+        assert coord.get_availability().open is False
+
+        # Non-admin account is rejected with Unauthorized on every mutating/device-acting service
+        mutating_calls = [
+            (SERVICE_SET_ACCESS_OVERRIDE, {"mode": "open_for", "duration_minutes": 60}),
+            (SERVICE_SET_DAY_SCHEDULE, {"day": "mon", "enabled": True, "windows": [{"start": "00:00", "end": "24:00"}]}),
+            (SERVICE_CREATE_ROOM, {"pack_ids": ["kids_animals_en"], "bypass_schedule": True}),
+            (SERVICE_CONTROL_ROOM, {"room_code": "ABCD", "action": "close"}),
+            (SERVICE_OPEN_TV_DASHBOARD, {"entity_id": "media_player.living_room_tv"}),
+            (SERVICE_TRIGGER_STAGE_CUE, {"effect": "amber_countdown"}),
+        ]
+        for svc_name, payload in mutating_calls:
+            with pytest.raises(Unauthorized):
+                await hass.services.invoke(svc_name, payload, context=kid_ctx)
+
+        # Parental lockdown and room count remain completely intact after non-admin attempts
+        assert coord.get_availability().open is False
+        assert coord.engine.active_room_count == 0
+        assert hass.services.calls == []
+
+        # Read-only query services remain accessible to non-admin users
+        active = await hass.services.invoke(SERVICE_GET_ACTIVE_ROOMS, {}, context=kid_ctx)
+        assert active["active_count"] == 0
+        packs = await hass.services.invoke(SERVICE_GET_PACKS, {"audience": "kids"}, context=kid_ctx)
+        assert packs["count"] == 24
+
+        # Admin user and internal automations (user_id=None) succeed
+        await hass.services.invoke(SERVICE_SET_ACCESS_OVERRIDE, {"mode": "clear"}, context=admin_ctx)
+        assert coord.get_availability().open is True
+        created = await hass.services.invoke(
+            SERVICE_CREATE_ROOM,
+            {"pack_ids": ["general_knowledge_en"]},
+            context=SimpleNamespace(user_id=None),
+        )
+        assert created["room_code"]
+
+        assert await async_unload_entry(hass, entry) is True
+        assert hass.services.admin_services == set()
 
     asyncio.run(run())

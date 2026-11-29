@@ -205,7 +205,7 @@ All **36 entities** are grouped under a single Home Assistant **Service Device**
 
 Parameterized commands and structured response queries (`response_variable`) under the `quizrooms` domain (stateful toggles & pickers live on the native entities above):
 
-### `quizrooms.set_day_schedule`
+### `quizrooms.set_day_schedule` *(HA Admin Only)*
 Configure open hours (1–3 `{start, end}` `HH:MM` windows) and enabled state for a specific weekday (`mon`–`sun`) or preset group (`weekdays`, `weekend`, `all`).
 
 ```yaml
@@ -218,7 +218,7 @@ data:
       end: "18:30"
 ```
 
-### `quizrooms.set_access_override`
+### `quizrooms.set_access_override` *(HA Admin Only)*
 Grant temporary bonus open time (`open_for`), temporarily lock QuizRooms (`close_for`, with optional `custom_message`), or clear an active override (`clear`) without modifying the weekly schedule.
 
 ```yaml
@@ -228,7 +228,7 @@ data:
   duration_minutes: 30
 ```
 
-### `quizrooms.control_room`
+### `quizrooms.control_room` *(HA Admin Only)*
 Run a lifecycle action on an active room (`start`, `pause`, `resume`, `toggle_pause`, `next_step`, `play_again`, or `close`) — ideal for physical Zigbee/BLE couch "Host Clicker" buttons.
 
 ```yaml
@@ -238,7 +238,7 @@ data:
   action: next_step
 ```
 
-### `quizrooms.open_tv_dashboard`
+### `quizrooms.open_tv_dashboard` *(HA Admin Only)*
 Open `/quizrooms/tv` on a connected supported Smart TV `media_player` (**LG webOS**, **Android TV / Google TV**, or **Samsung Smart TV**).
 
 ```yaml
@@ -247,16 +247,16 @@ data:
   entity_id: media_player.living_room_tv
 ```
 
-### `quizrooms.trigger_stage_cue`
+### `quizrooms.trigger_stage_cue` *(HA Admin Only)*
 Fire an immediate Stage Effects light/speaker cue (`amber_countdown`, `reveal_green`, `reveal_red`, `test_speaker`, `restore_lights`) with optional `language` override (LAN-only).
 
-### `quizrooms.get_active_rooms` *(Response Action)*
+### `quizrooms.get_active_rooms` *(Read-Only Response Action)*
 Returns `{active_count, max_rooms, room_codes, stage_room_code, tv, rooms}` into a `response_variable` with optional `status`, `visibility`, and `kids_mode` filters (redacted — zero token leakage).
 
-### `quizrooms.get_packs` *(Response Action)*
+### `quizrooms.get_packs` *(Read-Only Response Action)*
 Returns `{count, pack_ids, packs}` into a `response_variable` with optional `language`, `audience` (`all` / `standard` / `kids`), and `open_ended` filters.
 
-### `quizrooms.create_room` *(Optional Response Action)*
+### `quizrooms.create_room` *(HA Admin Only · Optional Response Action)*
 Create a lobby from an automation, dashboard button, or Assist voice routine — optionally arming Stage Effects (`arm_stage: true`), following on TV (`follow_on_tv: true`), and launching a Smart TV (`tv_entity_id`), returning `{room_code, room_name, join_url, tv_url, stage_armed}`.
 
 ```yaml

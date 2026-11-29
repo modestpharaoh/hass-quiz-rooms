@@ -11,6 +11,7 @@ from homeassistant.components import frontend, panel_custom
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.service import async_register_admin_service
 import homeassistant.core as ha_core
 
 from .access_schedule import AccessDeniedError, AccessScheduleError
@@ -205,8 +206,28 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         config={"domain": DOMAIN},
     )
 
-    # Register streamlined HA Actions (Services)
-    def _register_service(
+    # Register streamlined HA Actions (Services):
+    # - Mutating / device-acting services require HA Admin via async_register_admin_service.
+    # - Read-only query services (get_active_rooms, get_packs) remain available to any HA user.
+    def _register_admin_service(
+        service_name: str, handler: Any, schema: vol.Schema, supports_response: Any = None
+    ) -> None:
+        if supports_response is not None:
+            try:
+                async_register_admin_service(
+                    hass,
+                    DOMAIN,
+                    service_name,
+                    handler,
+                    schema=schema,
+                    supports_response=supports_response,
+                )
+                return
+            except TypeError:
+                pass
+        async_register_admin_service(hass, DOMAIN, service_name, handler, schema=schema)
+
+    def _register_public_service(
         service_name: str, handler: Any, schema: vol.Schema, supports_response: Any = None
     ) -> None:
         if supports_response is not None:
@@ -421,14 +442,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     sr_only = getattr(_SUPPORTS_RESPONSE, "ONLY", None)
     sr_optional = getattr(_SUPPORTS_RESPONSE, "OPTIONAL", None)
 
-    _register_service(SERVICE_CONTROL_ROOM, handle_control_room, SCHEMA_CONTROL_ROOM)
-    _register_service(SERVICE_OPEN_TV_DASHBOARD, handle_open_tv_dashboard, SCHEMA_OPEN_TV_DASHBOARD)
-    _register_service(SERVICE_TRIGGER_STAGE_CUE, handle_trigger_stage_cue, SCHEMA_TRIGGER_STAGE_CUE)
-    _register_service(SERVICE_GET_ACTIVE_ROOMS, handle_get_active_rooms, SCHEMA_GET_ACTIVE_ROOMS, sr_only)
-    _register_service(SERVICE_GET_PACKS, handle_get_packs, SCHEMA_GET_PACKS, sr_only)
-    _register_service(SERVICE_CREATE_ROOM, handle_create_room, SCHEMA_CREATE_ROOM, sr_optional)
-    _register_service(SERVICE_SET_DAY_SCHEDULE, handle_set_day_schedule, SCHEMA_SET_DAY_SCHEDULE)
-    _register_service(SERVICE_SET_ACCESS_OVERRIDE, handle_set_access_override, SCHEMA_SET_ACCESS_OVERRIDE)
+    _register_admin_service(SERVICE_CONTROL_ROOM, handle_control_room, SCHEMA_CONTROL_ROOM)
+    _register_admin_service(SERVICE_OPEN_TV_DASHBOARD, handle_open_tv_dashboard, SCHEMA_OPEN_TV_DASHBOARD)
+    _register_admin_service(SERVICE_TRIGGER_STAGE_CUE, handle_trigger_stage_cue, SCHEMA_TRIGGER_STAGE_CUE)
+    _register_public_service(SERVICE_GET_ACTIVE_ROOMS, handle_get_active_rooms, SCHEMA_GET_ACTIVE_ROOMS, sr_only)
+    _register_public_service(SERVICE_GET_PACKS, handle_get_packs, SCHEMA_GET_PACKS, sr_only)
+    _register_admin_service(SERVICE_CREATE_ROOM, handle_create_room, SCHEMA_CREATE_ROOM, sr_optional)
+    _register_admin_service(SERVICE_SET_DAY_SCHEDULE, handle_set_day_schedule, SCHEMA_SET_DAY_SCHEDULE)
+    _register_admin_service(SERVICE_SET_ACCESS_OVERRIDE, handle_set_access_override, SCHEMA_SET_ACCESS_OVERRIDE)
 
     # Dynamic OptionsFlow update listener (no restart required)
     async def _async_options_updated(hass_inst: HomeAssistant, updated_entry: ConfigEntry) -> None:
