@@ -1049,13 +1049,19 @@ class StageDirector:
         self._last_try_again_tts_at.clear()
 
     async def async_shutdown(self) -> None:
-        """Cancel all running tasks and restore lights cleanly on integration unload."""
-        self.cancel_active_effects()
-        for task in list(self._active_tts_tasks):
-            if not task.done():
-                task.cancel()
+        """Cancel all running tasks (draining pending coroutines) and restore lights cleanly on unload."""
+        current = asyncio.current_task()
+        to_await: list[asyncio.Task[Any]] = []
+        for candidate in (self._active_light_task, self._restore_task, *list(self._active_tts_tasks)):
+            if candidate is not None and not candidate.done() and candidate is not current:
+                candidate.cancel()
+                to_await.append(candidate)
+        self._active_light_task = None
+        self._restore_task = None
         self._active_tts_tasks.clear()
         self._last_try_again_tts_at.clear()
+        if to_await:
+            await asyncio.gather(*to_await, return_exceptions=True)
         await self.async_restore_lights()
 
     # --- Light Snapshot & Safe Restoration ---

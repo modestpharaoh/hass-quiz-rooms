@@ -294,9 +294,11 @@ class QuizRoomsOptionsFlow(config_entries.OptionsFlow):
         """Display a native red HA warning banner and require explicit confirmation for external access."""
         if user_input is not None:
             if user_input.get(CONF_CONFIRM_EXTERNAL_ACCESS):
+                fallback_opts = dict(self._entry.options)
+                fallback_opts[CONF_ALLOW_EXTERNAL_ACCESS] = True
                 return self.async_create_entry(
                     title="",
-                    data=self._pending_options or {CONF_ALLOW_EXTERNAL_ACCESS: True},
+                    data=self._pending_options or fallback_opts,
                 )
             return self.async_show_form(
                 step_id="confirm_external",

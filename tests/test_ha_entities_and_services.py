@@ -743,3 +743,216 @@ def test_admin_only_services_reject_non_admin_users(tmp_path: Path) -> None:
         assert hass.services.admin_services == set()
 
     asyncio.run(run())
+
+
+def test_v2_audit_regressions_entity_registry_userdict_tv_display_bool_coercion_and_ws_privacy(
+    tmp_path: Path,
+) -> None:
+    """Verify HA Core UserDict EntityRegistry + RestoreStateData migration, atomic stage/room guards,
+    set_tv_display edge cases, strict _coerce_bool('false'), pack sensor notifications, and WS privacy."""
+    from collections import UserDict
+    import json
+    from homeassistant.helpers import restore_state as rs
+    from custom_components.quizrooms.coordinator import WSClient
+    from custom_components.quizrooms.packs import sample_pack_template
+    from custom_components.quizrooms.views import (
+        QuizRoomsAdminPackDeleteView,
+        QuizRoomsAdminPackImportView,
+    )
+
+    hass = _FakeHass(tmp_path)  # Note: hass.states has NO number.quizrooms_max_rooms (post-restart)
+    entry = _FakeEntry()
+    removed_ids: list[str] = []
+
+    class _HAStyleEntityRegistryItems(UserDict):
+        """Mimics Home Assistant Core EntityRegistryItems (UserDict, NOT a dict subclass)."""
+
+    class _HAStyleEntityRegistry:
+        def __init__(self) -> None:
+            self.entities = _HAStyleEntityRegistryItems(
+                {
+                    "switch.quizrooms_enabled": SimpleNamespace(
+                        entity_id="switch.quizrooms_enabled",
+                        config_entry_id=entry.entry_id,
+                        domain="switch",
+                    ),
+                    "select.quizrooms_tv_theme": SimpleNamespace(
+                        entity_id="select.quizrooms_tv_theme",
+                        config_entry_id=entry.entry_id,
+                        domain="select",
+                    ),
+                    "sensor.quizrooms_open": SimpleNamespace(
+                        entity_id="sensor.quizrooms_open",
+                        config_entry_id=entry.entry_id,
+                        domain="sensor",
+                    ),
+                }
+            )
+
+        def async_remove(self, entity_id: str) -> None:
+            removed_ids.append(entity_id)
+            self.entities.pop(entity_id, None)
+
+    assert not isinstance(_HAStyleEntityRegistryItems(), dict)
+    hass.data["entity_registry"] = _HAStyleEntityRegistry()
+
+    class _FakeRestoreStateData:
+        last_states = {
+            "number.quizrooms_max_rooms": SimpleNamespace(state=SimpleNamespace(state="19")),
+        }
+
+        @classmethod
+        async def async_get_instance(cls, _hass: Any) -> "_FakeRestoreStateData":
+            return cls()
+
+    setattr(rs, "RestoreStateData", _FakeRestoreStateData)
+
+    async def run() -> None:
+        try:
+            assert await async_setup_entry(hass, entry) is True
+            coord = hass.data[DOMAIN]["coordinator"]
+            ents = await _collect_all_entities(hass, entry)
+
+            # 1. UserDict EntityRegistry cleaned up & RestoreStateData migrated max_rooms=19 across restart
+            assert coord.engine.max_rooms == 19
+            assert entry.options[CONF_MAX_ROOMS] == 19
+            assert set(removed_ids) == {"switch.quizrooms_enabled", "select.quizrooms_tv_theme"}
+
+            # 2. Strict _coerce_bool: string "false" must NEVER evaluate to True!
+            coord.access_schedule.record_playtime_seconds(10 * 60)
+            await hass.services.invoke(
+                SERVICE_CONFIGURE_ACCESS,
+                {"enabled": "false", "reset_daily_playtime": "false"},
+            )
+            assert coord.access_schedule.config.enabled is False
+            assert ents["sensor.quizrooms_daily_playtime"].native_value == 10
+            # While closed, bypass_schedule="false" must still be blocked (NOT bypassed!)
+            with pytest.raises(HomeAssistantError):
+                await hass.services.invoke(
+                    SERVICE_CREATE_ROOM,
+                    {"pack_ids": ["general_knowledge_en"], "bypass_schedule": "false"},
+                )
+            with pytest.raises(HomeAssistantError):
+                await hass.services.invoke(SERVICE_CONFIGURE_ACCESS, {"enabled": "not_a_bool"})
+            await hass.services.invoke(SERVICE_CONFIGURE_ACCESS, {"enabled": "true"})
+
+            # 3. Atomic configure_stage & create_room(arm_stage=True) preconditions
+            assert coord.stage_director.config.enabled is False
+            with pytest.raises(HomeAssistantError):
+                await hass.services.invoke(
+                    SERVICE_CREATE_ROOM,
+                    {"pack_ids": ["general_knowledge_en"], "arm_stage": True},
+                )
+            # Zero orphaned lobby rooms created when arm_stage precondition fails
+            assert coord.engine.active_room_count == 0
+
+            with pytest.raises(HomeAssistantError):
+                await hass.services.invoke(
+                    SERVICE_CONFIGURE_STAGE,
+                    {"enabled": True, "stage_room_code": "ZZZZ"},
+                )
+            # Atomic failure: enabled remained False and was NOT persisted to entry.options
+            assert coord.stage_director.config.enabled is False
+            assert "stage_effects" not in entry.options
+
+            # 4. set_tv_display room_code-only switches to follow; theme-only preserves auto-return timer
+            priv_room, _, _ = coord.engine.create_room(
+                host_session_token="priv_h",
+                host_nickname="Host",
+                pack_ids=["general_knowledge_en"],
+                visibility="private",
+            )
+            await hass.services.invoke(SERVICE_SET_TV_DISPLAY, {"room_code": priv_room.code})
+            assert coord.tv_state.mode == "follow" and coord.tv_state.room_code == priv_room.code
+
+            await hass.services.invoke(
+                SERVICE_CONFIGURE_STAGE,
+                {"enabled": True, "stage_room_code": priv_room.code, "auto_return_seconds": 60},
+            )
+            await hass.services.invoke(SERVICE_SET_TV_DISPLAY, {"mode": "overview"})
+            existing_auto_task = coord._stage_auto_return_task
+            assert existing_auto_task is not None and not existing_auto_task.done()
+
+            # Theme-only update must NOT cancel/reset the active auto-return task!
+            await hass.services.invoke(SERVICE_SET_TV_DISPLAY, {"theme": "dark"})
+            assert coord.tv_state.theme == "dark"
+            assert coord._stage_auto_return_task is existing_auto_task
+
+            # 5. WS privacy: lobby/room sockets have private TV/Stage room codes redacted, TV socket keeps them
+            sent_lobby: list[dict[str, Any]] = []
+            sent_tv: list[dict[str, Any]] = []
+
+            class _MockWS:
+                def __init__(self, sink: list[dict[str, Any]]) -> None:
+                    self._sink = sink
+
+                async def send_json(self, payload: dict[str, Any]) -> None:
+                    self._sink.append(payload)
+
+                async def close(self) -> None:
+                    return None
+
+            c_lobby = WSClient(ws=_MockWS(sent_lobby), role="lobby", client_ip="192.168.1.10")
+            c_tv = WSClient(ws=_MockWS(sent_tv), role="tv", client_ip="192.168.1.20")
+            coord.register_ws(c_lobby)
+            coord.register_ws(c_tv)
+            await coord.broadcast_availability_update()
+            assert sent_lobby[-1]["tv"]["stage_room_code"] is None
+            assert sent_tv[-1]["tv"]["stage_room_code"] == priv_room.code
+            await coord.unregister_ws(c_lobby)
+            await coord.unregister_ws(c_tv)
+
+            # 6. Admin pack import & delete immediately notify sensor.quizrooms_installed_packs
+            packs_sensor = ents["sensor.quizrooms_installed_packs"]
+            initial_packs = packs_sensor.native_value
+            write_calls = 0
+
+            def _track_write() -> None:
+                nonlocal write_calls
+                write_calls += 1
+
+            packs_sensor.async_write_ha_state = _track_write  # type: ignore[method-assign]
+            await packs_sensor.async_will_remove_from_hass()
+            await packs_sensor.async_added_to_hass()
+
+            sample = sample_pack_template()
+            sample["pack_id"] = "audit_temp_pack"
+            admin_user = SimpleNamespace(is_admin=True)
+
+            class _RawUploadReq:
+                content_type = "application/json"
+                content_length = None
+                headers = {"X-Pack-Filename": "pack.json"}
+                query: dict[str, str] = {}
+
+                def __init__(self, raw: bytes) -> None:
+                    self._raw = raw
+
+                def get(self, key: str, default: Any = None) -> Any:
+                    return admin_user if key == "hass_user" else default
+
+                async def read(self) -> bytes:
+                    return self._raw
+
+            imp_resp = await QuizRoomsAdminPackImportView(coord).post(
+                _RawUploadReq(json.dumps(sample).encode("utf-8"))
+            )
+            assert imp_resp.status == 201
+            assert packs_sensor.native_value == initial_packs + 1
+            assert write_calls >= 1
+
+            before_del = write_calls
+            del_resp = await QuizRoomsAdminPackDeleteView(coord).delete(
+                _RawUploadReq(b""), "audit_temp_pack"
+            )
+            assert del_resp.status == 200
+            assert packs_sensor.native_value == initial_packs
+            assert write_calls > before_del
+
+            await packs_sensor.async_will_remove_from_hass()
+            assert await async_unload_entry(hass, entry) is True
+        finally:
+            if hasattr(rs, "RestoreStateData"):
+                delattr(rs, "RestoreStateData")
+
+    asyncio.run(run())

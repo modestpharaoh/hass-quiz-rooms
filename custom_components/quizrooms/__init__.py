@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import logging
 import secrets
 from typing import Any
@@ -50,6 +51,7 @@ from .const import (
     SERVICE_SET_TV_DISPLAY,
     SERVICE_TRIGGER_STAGE_CUE,
     TV_MODE_FOLLOW,
+    TV_MODE_OVERVIEW,
     URL_ADMIN_PANEL_JS,
     URL_PLAY,
     URL_SIDEBAR_ICON_JS,
@@ -86,6 +88,21 @@ def _coerce_non_bool_int(val: Any) -> int:
     raise _VOL_INVALID("Expected integer value.")
 
 
+def _coerce_bool(val: Any) -> bool:
+    """Strictly coerce boolean service inputs so string 'false' never evaluates to True."""
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, int) and val in (0, 1):
+        return bool(val)
+    if isinstance(val, str):
+        low = val.strip().lower()
+        if low in ("true", "on", "yes", "1"):
+            return True
+        if low in ("false", "off", "no", "0"):
+            return False
+    raise _VOL_INVALID("Expected boolean value.")
+
+
 def _vol_all(*validators: Any) -> Any:
     all_fn = getattr(vol, "All", None)
     return all_fn(*validators) if callable(all_fn) else validators
@@ -93,8 +110,8 @@ def _vol_all(*validators: Any) -> Any:
 
 SCHEMA_CONFIGURE_ACCESS = vol.Schema(
     {
-        vol.Optional("enabled"): bool,
-        vol.Optional("schedule_enabled"): bool,
+        vol.Optional("enabled"): _coerce_bool,
+        vol.Optional("schedule_enabled"): _coerce_bool,
         vol.Optional("schedule_source"): vol.In(ALLOWED_SCHEDULE_SOURCES),
         vol.Optional("ha_schedule_entity"): str,
         vol.Optional("daily_limit_minutes"): _coerce_non_bool_int,
@@ -104,13 +121,13 @@ SCHEMA_CONFIGURE_ACCESS = vol.Schema(
         vol.Optional("grace_max_minutes"): _coerce_non_bool_int,
         vol.Optional("bonus_step_minutes"): _coerce_non_bool_int,
         vol.Optional("custom_closed_message"): str,
-        vol.Optional("reset_daily_playtime"): bool,
+        vol.Optional("reset_daily_playtime"): _coerce_bool,
     }
 )
 SCHEMA_SET_DAY_SCHEDULE = vol.Schema(
     {
         vol.Required("day"): vol.In((*WEEKDAY_KEYS, "weekdays", "weekend", "all")),
-        vol.Optional("enabled"): bool,
+        vol.Optional("enabled"): _coerce_bool,
         vol.Optional("windows"): list,
     }
 )
@@ -123,13 +140,13 @@ SCHEMA_SET_ACCESS_OVERRIDE = vol.Schema(
 )
 SCHEMA_CONFIGURE_STAGE = vol.Schema(
     {
-        vol.Optional("enabled"): bool,
+        vol.Optional("enabled"): _coerce_bool,
         vol.Optional("stage_room_code"): str,
         vol.Optional("light_preset"): vol.In(ALLOWED_LIGHT_PRESETS),
         vol.Optional("speaker_preset"): vol.In(ALLOWED_SPEAKER_PRESETS),
-        vol.Optional("allow_tv_overview_while_staged"): bool,
-        vol.Optional("suspend_on_tv_overview"): bool,
-        vol.Optional("auto_return_enabled"): bool,
+        vol.Optional("allow_tv_overview_while_staged"): _coerce_bool,
+        vol.Optional("suspend_on_tv_overview"): _coerce_bool,
+        vol.Optional("auto_return_enabled"): _coerce_bool,
         vol.Optional("auto_return_seconds"): _coerce_non_bool_int,
     }
 )
@@ -156,7 +173,7 @@ SCHEMA_SET_TV_DISPLAY = vol.Schema(
 SCHEMA_CONFIGURE_SERVER = vol.Schema(
     {
         vol.Optional("max_rooms"): _coerce_non_bool_int,
-        vol.Optional("reload_packs"): bool,
+        vol.Optional("reload_packs"): _coerce_bool,
     }
 )
 SCHEMA_OPEN_TV_DASHBOARD = vol.Schema(
@@ -169,14 +186,14 @@ SCHEMA_GET_ACTIVE_ROOMS = vol.Schema(
     {
         vol.Optional("status"): vol.In(("all", "lobby", "in_progress", "finished")),
         vol.Optional("visibility"): vol.In(("all", "public", "private")),
-        vol.Optional("kids_mode"): bool,
+        vol.Optional("kids_mode"): _coerce_bool,
     }
 )
 SCHEMA_GET_PACKS = vol.Schema(
     {
         vol.Optional("language"): str,
         vol.Optional("audience"): vol.In(("all", "standard", "kids")),
-        vol.Optional("open_ended"): bool,
+        vol.Optional("open_ended"): _coerce_bool,
     }
 )
 SCHEMA_CREATE_ROOM = vol.Schema(
@@ -188,14 +205,14 @@ SCHEMA_CREATE_ROOM = vol.Schema(
         vol.Optional("timer_seconds"): _vol_all(_coerce_non_bool_int, vol.In(ALLOWED_TIMERS)),
         vol.Optional("difficulty"): vol.In(ALLOWED_ROOM_DIFFICULTIES),
         vol.Optional("visibility"): vol.In(ALLOWED_VISIBILITIES),
-        vol.Optional("kids_mode"): bool,
-        vol.Optional("kids_try_again"): bool,
-        vol.Optional("kids_auto_advance"): bool,
-        vol.Optional("bonus_round"): bool,
-        vol.Optional("arm_stage", default=False): bool,
-        vol.Optional("follow_on_tv", default=False): bool,
+        vol.Optional("kids_mode"): _coerce_bool,
+        vol.Optional("kids_try_again"): _coerce_bool,
+        vol.Optional("kids_auto_advance"): _coerce_bool,
+        vol.Optional("bonus_round"): _coerce_bool,
+        vol.Optional("arm_stage", default=False): _coerce_bool,
+        vol.Optional("follow_on_tv", default=False): _coerce_bool,
         vol.Optional("tv_entity_id"): str,
-        vol.Optional("bypass_schedule", default=False): bool,
+        vol.Optional("bypass_schedule", default=False): _coerce_bool,
     }
 )
 
@@ -219,12 +236,27 @@ async def _async_cleanup_retired_entities(
     hass: HomeAssistant, entry: ConfigEntry, coordinator: QuizRoomsCoordinator
 ) -> None:
     """Remove retired writable v1.x entities from the Entity Registry on upgrade to v2.0+."""
-    # Migrate any previously restored number.quizrooms_max_rooms value once if not yet persisted
+    # Migrate any previously saved number.quizrooms_max_rooms value once (from live state on hot
+    # reload or RestoreStateData across HA restart) if CONF_MAX_ROOMS is not yet in entry.options.
     if CONF_MAX_ROOMS not in (getattr(entry, "options", None) or {}):
         states = getattr(hass, "states", None)
         old_max_state = states.get("number.quizrooms_max_rooms") if states is not None else None
         raw_val = getattr(old_max_state, "state", None) if old_max_state is not None else None
-        if raw_val not in (None, "", "unknown", "unavailable"):
+        if raw_val in (None, "", "unknown", "unavailable"):
+            try:
+                from homeassistant.helpers import restore_state as rs
+
+                rs_get = getattr(getattr(rs, "RestoreStateData", None), "async_get_instance", None)
+                if callable(rs_get):
+                    rs_data = await rs_get(hass)
+                    last_states = getattr(rs_data, "last_states", None)
+                    if isinstance(last_states, Mapping):
+                        stored = last_states.get("number.quizrooms_max_rooms")
+                        st_obj = getattr(stored, "state", stored)
+                        raw_val = getattr(st_obj, "state", None)
+            except Exception:  # pragma: no cover - defensive across HA versions
+                raw_val = None
+        if raw_val not in (None, "", "unknown", "unavailable") and not isinstance(raw_val, bool):
             try:
                 migrated = max(MIN_MAX_ROOMS, min(MAX_MAX_ROOMS, int(round(float(str(raw_val))))))
                 await coordinator.async_set_max_rooms(migrated)
@@ -239,18 +271,33 @@ async def _async_cleanup_retired_entities(
     except Exception:  # pragma: no cover - defensive across HA versions
         return
     remove_fn = getattr(ent_reg, "async_remove", None)
-    entities = getattr(ent_reg, "entities", None)
-    if not callable(remove_fn) or not isinstance(entities, dict):
+    if not callable(remove_fn):
         return
 
     entry_id = getattr(entry, "entry_id", None)
     to_remove: list[str] = []
-    for entity_id, reg_entry in list(entities.items()):
-        if getattr(reg_entry, "config_entry_id", None) != entry_id:
-            continue
-        domain = str(getattr(reg_entry, "domain", "") or entity_id.split(".", 1)[0]).lower()
-        if domain in RETIRED_ENTITY_DOMAINS:
-            to_remove.append(str(entity_id))
+    entries_for_entry = getattr(er, "async_entries_for_config_entry", None)
+    if callable(entries_for_entry) and entry_id is not None:
+        try:
+            reg_entries = list(entries_for_entry(ent_reg, entry_id))
+        except Exception:
+            reg_entries = []
+        for reg_entry in reg_entries:
+            entity_id = str(getattr(reg_entry, "entity_id", "") or "")
+            if not entity_id:
+                continue
+            domain = str(getattr(reg_entry, "domain", "") or entity_id.split(".", 1)[0]).lower()
+            if domain in RETIRED_ENTITY_DOMAINS:
+                to_remove.append(entity_id)
+    else:
+        entities = getattr(ent_reg, "entities", None)
+        if isinstance(entities, Mapping):
+            for entity_id, reg_entry in list(entities.items()):
+                if getattr(reg_entry, "config_entry_id", None) != entry_id:
+                    continue
+                domain = str(getattr(reg_entry, "domain", "") or str(entity_id).split(".", 1)[0]).lower()
+                if domain in RETIRED_ENTITY_DOMAINS:
+                    to_remove.append(str(entity_id))
 
     for entity_id in to_remove:
         try:
@@ -353,9 +400,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 "grace_max_minutes",
                 "bonus_step_minutes",
             )
+            bool_fields = ("enabled", "schedule_enabled")
             config_keys = (
-                "enabled",
-                "schedule_enabled",
+                *bool_fields,
                 "schedule_source",
                 "ha_schedule_entity",
                 "closing_policy",
@@ -369,9 +416,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     val = call.data[key]
                     if key in int_fields:
                         val = _coerce_non_bool_int(val)
+                    elif key in bool_fields:
+                        val = _coerce_bool(val)
                     updates[key] = val
 
-            reset_playtime = bool(call.data.get("reset_daily_playtime", False))
+            raw_reset = call.data.get("reset_daily_playtime")
+            reset_playtime = _coerce_bool(raw_reset) if raw_reset is not None else False
             if not updates and not reset_playtime:
                 raise HomeAssistantError("Provide at least one access setting or reset_daily_playtime: true.")
             if updates:
@@ -384,13 +434,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     async def handle_set_day_schedule(call: ServiceCall) -> None:
         try:
+            raw_enabled = call.data.get("enabled")
+            enabled_val = _coerce_bool(raw_enabled) if raw_enabled is not None else None
             await coordinator.async_set_day_schedule(
                 str(call.data["day"]),
-                enabled=call.data.get("enabled"),
+                enabled=enabled_val,
                 windows=call.data.get("windows"),
             )
-        except AccessScheduleError as err:
-            raise HomeAssistantError(err.message) from err
+        except (AccessScheduleError, ValueError) as err:
+            msg = getattr(err, "message", None) or str(err)
+            raise HomeAssistantError(msg) from err
 
     async def handle_set_access_override(call: ServiceCall) -> None:
         mode = str(call.data["mode"]).strip().lower()
@@ -415,13 +468,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 "Smart-Home Stage Effects & HA Events are disabled while External Access is enabled."
             )
         try:
-            cfg_fields = (
+            bool_fields = (
                 "enabled",
-                "light_preset",
-                "speaker_preset",
                 "allow_tv_overview_while_staged",
                 "suspend_on_tv_overview",
                 "auto_return_enabled",
+            )
+            cfg_fields = (
+                *bool_fields,
+                "light_preset",
+                "speaker_preset",
                 "auto_return_seconds",
             )
             has_cfg_update = any(k in call.data and call.data[k] is not None for k in cfg_fields)
@@ -429,19 +485,51 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             if not has_cfg_update and not has_room_update:
                 raise HomeAssistantError("Provide at least one Stage Effects setting or stage_room_code.")
 
+            cfg = coordinator.stage_director.config.to_dict()
             if has_cfg_update:
-                cfg = coordinator.stage_director.config.to_dict()
                 for key in cfg_fields:
                     if key in call.data and call.data[key] is not None:
                         val = call.data[key]
-                        if key == "auto_return_seconds":
-                            val = max(5, min(300, _coerce_non_bool_int(val)))
+                        if key in bool_fields:
+                            val = _coerce_bool(val)
+                        elif key == "auto_return_seconds":
+                            secs = _coerce_non_bool_int(val)
+                            if secs < 5 or secs > 300:
+                                raise HomeAssistantError("auto_return_seconds must be between 5 and 300.")
+                            val = secs
+                        elif key == "light_preset":
+                            val = str(val).strip().lower()
+                            if val not in ALLOWED_LIGHT_PRESETS:
+                                raise HomeAssistantError(f"light_preset must be one of {ALLOWED_LIGHT_PRESETS}.")
+                        elif key == "speaker_preset":
+                            val = str(val).strip().lower()
+                            if val not in ALLOWED_SPEAKER_PRESETS:
+                                raise HomeAssistantError(f"speaker_preset must be one of {ALLOWED_SPEAKER_PRESETS}.")
                         cfg[key] = val
+
+            target_code: str | None = None
+            if has_room_update:
+                raw_code = str(call.data["stage_room_code"]).strip()
+                target_code = None if raw_code.lower() in ("", "none") else raw_code.upper()
+                # Pre-validate before persisting cfg so invalid calls fail atomically
+                if target_code is not None:
+                    if not bool(cfg.get("enabled", False)):
+                        raise StageEffectError(
+                            "stage_effects_disabled",
+                            "Enable Built-In Stage Effects before arming a room.",
+                            status_code=409,
+                        )
+                    if coordinator.engine.get_room(target_code) is None:
+                        raise StageEffectError(
+                            "room_not_found",
+                            f"Room '{target_code}' was not found.",
+                            status_code=404,
+                        )
+
+            if has_cfg_update:
                 await coordinator.async_update_stage_config(cfg)
 
             if has_room_update:
-                raw_code = str(call.data["stage_room_code"]).strip()
-                target_code = None if raw_code.lower() in ("", "none") else raw_code
                 await coordinator.async_set_stage_room(target_code)
         except (StageEffectError, EngineError, ValueError) as err:
             msg = getattr(err, "message", None) or str(err)
@@ -492,8 +580,32 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         raw_theme = call.data.get("theme")
         if raw_mode is None and raw_code is None and raw_theme is None:
             raise HomeAssistantError("Provide at least one of mode, room_code, or theme.")
-        effective_mode = str(raw_mode) if raw_mode is not None else coordinator.tv_state.mode
-        effective_code = raw_code if raw_mode is not None or raw_code is not None else coordinator.tv_state.room_code
+
+        if raw_mode is not None:
+            effective_mode = str(raw_mode)
+            effective_code = raw_code
+        elif raw_code is not None:
+            cleaned_code = str(raw_code).strip()
+            if cleaned_code.lower() in ("", "none", "overview"):
+                effective_mode = TV_MODE_OVERVIEW
+                effective_code = None
+            else:
+                effective_mode = TV_MODE_FOLLOW
+                effective_code = cleaned_code
+        else:
+            # Theme-only update (e.g., HA Scene): keep live follow target if still valid, else overview
+            cur_code = coordinator.tv_state.room_code
+            if (
+                coordinator.tv_state.mode == TV_MODE_FOLLOW
+                and cur_code
+                and coordinator.engine.get_room(cur_code) is not None
+            ):
+                effective_mode = TV_MODE_FOLLOW
+                effective_code = cur_code
+            else:
+                effective_mode = TV_MODE_OVERVIEW
+                effective_code = None
+
         try:
             await coordinator.async_set_tv_mode(
                 mode=effective_mode,
@@ -506,10 +618,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     async def handle_configure_server(call: ServiceCall) -> None:
         raw_max = call.data.get("max_rooms")
-        reload_packs = bool(call.data.get("reload_packs", False))
-        if raw_max is None and not reload_packs:
-            raise HomeAssistantError("Provide max_rooms and/or reload_packs: true.")
+        raw_reload = call.data.get("reload_packs")
         try:
+            reload_packs = _coerce_bool(raw_reload) if raw_reload is not None else False
+            if raw_max is None and not reload_packs:
+                raise HomeAssistantError("Provide max_rooms and/or reload_packs: true.")
             if raw_max is not None:
                 val = _coerce_non_bool_int(raw_max)
                 if val < MIN_MAX_ROOMS or val > MAX_MAX_ROOMS:
@@ -549,7 +662,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
         status_filter = str(call.data.get("status") or "all").strip().lower()
         vis_filter = str(call.data.get("visibility") or "all").strip().lower()
-        kids_filter = call.data.get("kids_mode")
+        raw_kids_filter = call.data.get("kids_mode")
+        try:
+            kids_filter = _coerce_bool(raw_kids_filter) if raw_kids_filter is not None else None
+        except ValueError as err:
+            raise HomeAssistantError(str(err)) from err
         armed_code = coordinator.stage_room_code
         tv_followed_code = (
             coordinator.tv_state.room_code
@@ -594,7 +711,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     async def handle_get_packs(call: ServiceCall) -> dict[str, Any]:
         lang_filter = str(call.data.get("language") or "").strip().lower()
         aud_filter = str(call.data.get("audience") or "all").strip().lower()
-        open_filter = call.data.get("open_ended")
+        raw_open_filter = call.data.get("open_ended")
+        try:
+            open_filter = _coerce_bool(raw_open_filter) if raw_open_filter is not None else None
+        except ValueError as err:
+            raise HomeAssistantError(str(err)) from err
         packs_out: list[dict[str, Any]] = []
         for pack in coordinator.pack_registry.list_packs():
             if lang_filter and pack.language.lower() != lang_filter:
@@ -634,10 +755,30 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             timer_seconds = _coerce_non_bool_int(raw_timer) if raw_timer is not None else None
             if timer_seconds is not None and timer_seconds not in ALLOWED_TIMERS:
                 raise HomeAssistantError(f"timer_seconds must be one of {ALLOWED_TIMERS}.")
-            if not bool(call.data.get("bypass_schedule", False)):
+            kids_mode_opt = _coerce_bool(call.data["kids_mode"]) if call.data.get("kids_mode") is not None else None
+            kids_try_opt = _coerce_bool(call.data["kids_try_again"]) if call.data.get("kids_try_again") is not None else None
+            kids_auto_opt = _coerce_bool(call.data["kids_auto_advance"]) if call.data.get("kids_auto_advance") is not None else None
+            bonus_opt = _coerce_bool(call.data["bonus_round"]) if call.data.get("bonus_round") is not None else None
+            bypass_sched = _coerce_bool(call.data["bypass_schedule"]) if call.data.get("bypass_schedule") is not None else False
+            arm_stage_opt = _coerce_bool(call.data["arm_stage"]) if call.data.get("arm_stage") is not None else False
+            follow_tv_opt = _coerce_bool(call.data["follow_on_tv"]) if call.data.get("follow_on_tv") is not None else False
+            if arm_stage_opt:
+                if not coordinator.is_stage_events_allowed():
+                    raise StageEffectError(
+                        "stage_effects_disabled_external_mode",
+                        "Smart-Home Stage Effects & HA Events are disabled while External Access is enabled.",
+                        status_code=409,
+                    )
+                if not coordinator.stage_director.config.enabled:
+                    raise StageEffectError(
+                        "stage_effects_disabled",
+                        "Enable Built-In Stage Effects before arming a room.",
+                        status_code=409,
+                    )
+            if not bypass_sched:
                 coordinator.enforce_public_action(
                     "create_room",
-                    kids_mode=bool(call.data.get("kids_mode", False)),
+                    kids_mode=bool(kids_mode_opt),
                     pack_ids=pack_ids,
                 )
             room, _sess, _host_tok = coordinator.engine.create_room(
@@ -649,16 +790,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 timer_seconds=timer_seconds,
                 difficulty=call.data.get("difficulty"),
                 visibility=call.data.get("visibility"),
-                kids_mode=call.data.get("kids_mode"),
-                kids_try_again=call.data.get("kids_try_again"),
-                kids_auto_advance=call.data.get("kids_auto_advance"),
-                bonus_round=call.data.get("bonus_round"),
+                kids_mode=kids_mode_opt,
+                kids_try_again=kids_try_opt,
+                kids_auto_advance=kids_auto_opt,
+                bonus_round=bonus_opt,
             )
             stage_armed = False
-            if bool(call.data.get("arm_stage", False)):
+            if arm_stage_opt:
                 await coordinator.async_set_stage_room(room.code)
                 stage_armed = True
-            elif bool(call.data.get("follow_on_tv", False)):
+            elif follow_tv_opt:
                 await coordinator.async_set_tv_mode(
                     mode=TV_MODE_FOLLOW, room_code=room.code, is_admin=True
                 )
