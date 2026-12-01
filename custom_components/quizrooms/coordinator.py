@@ -31,6 +31,7 @@ from .const import (
     CONF_ALLOW_EXTERNAL_ACCESS,
     CONF_ALLOWED_SUBNETS,
     CONF_CUSTOM_LAN_BASE_URL,
+    CONF_MAX_ROOMS,
     CONF_STAGE_EFFECTS,
     COUNTDOWN_WARNING_SECONDS,
     CUSTOM_PACKS_REL_DIR,
@@ -263,6 +264,13 @@ class QuizRoomsCoordinator:
         raw_url = str(options.get(CONF_CUSTOM_LAN_BASE_URL, DEFAULT_CUSTOM_LAN_BASE_URL) or "").strip()
         self.custom_lan_base_url = raw_url.rstrip("/")
 
+        if CONF_MAX_ROOMS in options and not self._persisting_options:
+            raw_max = options.get(CONF_MAX_ROOMS)
+            if not isinstance(raw_max, bool) and raw_max is not None:
+                try:
+                    self.engine.set_max_rooms(int(raw_max))
+                except (TypeError, ValueError):
+                    pass
         if CONF_STAGE_EFFECTS in options and not self._persisting_options:
             self.stage_director.update_config(options.get(CONF_STAGE_EFFECTS) or {})
         schedule_updated_externally = False
@@ -1448,6 +1456,17 @@ class QuizRoomsCoordinator:
 
     async def async_set_max_rooms(self, value: int) -> int:
         new_val = self.engine.set_max_rooms(value)
+        if self._entry is not None:
+            config_entries = getattr(self.hass, "config_entries", None)
+            updater = getattr(config_entries, "async_update_entry", None) if config_entries else None
+            if callable(updater):
+                new_options = dict(getattr(self._entry, "options", {}) or {})
+                new_options[CONF_MAX_ROOMS] = int(new_val)
+                self._persisting_options = True
+                try:
+                    updater(self._entry, options=new_options)
+                finally:
+                    self._persisting_options = False
         await self.broadcast_lobby_and_tv()
         self.notify_entities()
         return new_val

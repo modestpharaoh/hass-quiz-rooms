@@ -1,64 +1,270 @@
-control_room:
-  name: Control Room
-  description: Run a lifecycle action on an active QuizRooms game room (start, pause/resume, advance next step, play again, or force-close).
+configure_access:
+  name: Configure Access & Schedule
+  description: Update global QuizRooms master toggle, schedule enforcement, daily playtime limit, closing policy, lockdown scope, or reset today's playtime counter (HA Admin only).
   fields:
-    room_code:
-      name: Room Code
-      description: The 4-character code of the target room.
-      required: true
-      example: "Q7KM"
+    enabled:
+      name: Master Enabled
+      description: Turn QuizRooms on (true) or immediately close all guest/TV endpoints (false).
+      required: false
+      selector:
+        boolean:
+    schedule_enabled:
+      name: Schedule Enabled
+      description: Enable or disable automatic open-hours schedule enforcement without erasing saved windows.
+      required: false
+      selector:
+        boolean:
+    schedule_source:
+      name: Schedule Source
+      description: Choose between the built-in weekly timetable or a linked Home Assistant schedule.* helper.
+      required: false
+      selector:
+        select:
+          options:
+            - label: Built-in Weekly Schedule
+              value: weekly
+            - label: Home Assistant schedule.* Helper
+              value: ha_schedule
+    ha_schedule_entity:
+      name: Home Assistant Schedule Helper
+      description: Linked schedule.* entity ID when schedule_source is ha_schedule.
+      required: false
+      example: "schedule.kids_quiz_hours"
+      selector:
+        entity:
+          domain: schedule
+    daily_limit_minutes:
+      name: Daily Playtime Limit (minutes)
+      description: Maximum active gameplay minutes per day (0 for unlimited, up to 720).
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 720
+          step: 5
+    closing_policy:
+      name: Closing Policy
+      description: Let in-progress games finish cleanly or close rooms immediately at closing time.
+      required: false
+      selector:
+        select:
+          options:
+            - label: Finish Current Game (Graceful)
+              value: finish_current_game
+            - label: Close Immediately
+              value: close_immediately
+    lockdown_scope:
+      name: Lockdown Scope
+      description: Restrict schedule and daily-budget lockouts to all QuizRooms or Early Learner / Kids Mode only.
+      required: false
+      selector:
+        select:
+          options:
+            - label: All QuizRooms
+              value: all
+            - label: Early Learner / Kids Mode Only
+              value: kids_only
+    closing_warning_minutes:
+      name: Closing Warning Lead Time (minutes)
+      description: Show the amber closing-soon banner and emit quizrooms_closing_soon N minutes before close (0 to disable, max 30).
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 30
+          step: 1
+    grace_max_minutes:
+      name: Max Graceful Finish Cap (minutes)
+      description: Maximum grace duration for finish_current_game (1 to 60 minutes).
+      required: false
+      selector:
+        number:
+          min: 1
+          max: 60
+          step: 1
+    bonus_step_minutes:
+      name: Default Bonus Pass Step (minutes)
+      description: Default duration granted when calling set_access_override with mode open_for and no duration_minutes (5 to 120 minutes).
+      required: false
+      selector:
+        number:
+          min: 5
+          max: 120
+          step: 5
+    custom_closed_message:
+      name: Custom Closed Message
+      description: Optional short message displayed on /play and /tv Closed Screens (max 160 characters).
+      required: false
+      example: "Quiz time opens at 4:00 PM!"
       selector:
         text:
-    action:
-      name: Action
-      description: Lifecycle command to apply to the room.
+    reset_daily_playtime:
+      name: Reset Today's Playtime Counter
+      description: Set true to reset today's accrued playtime, bonus minutes, and game counter back to 0.
+      required: false
+      selector:
+        boolean:
+
+set_day_schedule:
+  name: Set Day Schedule
+  description: Configure open hours and enabled status for a specific weekday (or weekdays/weekend/all) in the built-in QuizRooms weekly schedule (HA Admin only).
+  fields:
+    day:
+      name: Day or Group
+      description: Target weekday or preset group to update.
       required: true
       selector:
         select:
           options:
-            - label: Start Game
-              value: start
-            - label: Pause Timer
-              value: pause
-            - label: Resume Timer
-              value: resume
-            - label: Toggle Pause
-              value: toggle_pause
-            - label: Advance Next Step (Reveal / Next Question / Finale)
-              value: next_step
-            - label: Play Again (Return to Lobby)
-              value: play_again
-            - label: Force Close Room
-              value: close
-    reason:
-      name: Close Reason
-      description: Optional message shown to players when action is 'close'.
+            - label: Monday
+              value: mon
+            - label: Tuesday
+              value: tue
+            - label: Wednesday
+              value: wed
+            - label: Thursday
+              value: thu
+            - label: Friday
+              value: fri
+            - label: Saturday
+              value: sat
+            - label: Sunday
+              value: sun
+            - label: Weekdays (Mon–Fri)
+              value: weekdays
+            - label: Weekend (Sat–Sun)
+              value: weekend
+            - label: All Days
+              value: all
+    enabled:
+      name: Enabled
+      description: Whether QuizRooms is allowed to open on the target day(s).
       required: false
+      selector:
+        boolean:
+    windows:
+      name: Open Time Windows
+      description: 'Up to 3 daily time windows as a list of {start, end} HH:MM objects (e.g. [{"start": "16:00", "end": "19:00"}]).'
+      required: false
+      example:
+        - start: "16:00"
+          end: "19:00"
+      selector:
+        object:
+
+set_access_override:
+  name: Set Temporary Access Override
+  description: Temporarily grant bonus open time, lock QuizRooms for a fixed duration, or clear an active override without modifying the weekly schedule (HA Admin only).
+  fields:
+    mode:
+      name: Override Mode
+      description: Grant temporary open access, temporarily lock QuizRooms, or clear the active override.
+      required: true
+      selector:
+        select:
+          options:
+            - label: Grant Bonus Open Time
+              value: open_for
+            - label: Temporarily Lock QuizRooms
+              value: close_for
+            - label: Clear Active Override
+              value: clear
+    duration_minutes:
+      name: Duration (minutes)
+      description: Duration for open_for or close_for override (5 to 720 minutes; defaults to bonus_step_minutes for open_for).
+      required: false
+      default: 30
+      selector:
+        number:
+          min: 5
+          max: 720
+          step: 5
+    custom_message:
+      name: Custom Closed Message
+      description: Optional short message shown on /play and /tv during a temporary lockdown (max 160 characters).
+      required: false
+      example: "Homework time! Opens at 6:00 PM."
       selector:
         text:
 
-open_tv_dashboard:
-  name: Open TV Dashboard on Smart TV
-  description: Open the QuizRooms TV Studio Dashboard web page on a connected supported Smart TV media player (LG webOS, Android TV / Google TV, or Samsung Smart TV).
+configure_stage:
+  name: Configure Stage Effects & Arm Room
+  description: Enable/disable LAN-only Smart-Home Stage Effects, arm or disarm a Stage Room, or change light/speaker presets and TV auto-return behavior (HA Admin only, LAN-only).
   fields:
-    entity_id:
-      name: Smart TV Media Player
-      description: Supported connected Smart TV media_player entity ID.
-      required: true
-      example: "media_player.living_room_tv"
-      selector:
-        entity:
-          domain: media_player
-    url:
-      name: Dashboard URL Override
-      description: Optional custom TV URL (defaults to the local LAN QuizRooms /quizrooms/tv URL).
+    enabled:
+      name: Stage Effects Enabled
+      description: Enable or disable built-in light and speaker choreography.
       required: false
       selector:
+        boolean:
+    stage_room_code:
+      name: Stage Room Code
+      description: 4-character room code to arm for Stage Effects (and follow on TV), or "none" to disarm and restore lights.
+      required: false
+      example: "Q7KM"
+      selector:
         text:
+    light_preset:
+      name: Light Choreography Preset
+      description: Built-in light effect choreography style.
+      required: false
+      selector:
+        select:
+          options:
+            - label: "Off"
+              value: "off"
+            - label: Studio Showdown
+              value: studio_showdown
+            - label: Subtle Cue
+              value: subtle_cue
+            - label: Dramatic Pulse
+              value: dramatic_pulse
+    speaker_preset:
+      name: Speaker Announcer Preset
+      description: Local TTS speaker announcement verbosity.
+      required: false
+      selector:
+        select:
+          options:
+            - label: "Off"
+              value: "off"
+            - label: Finale Only
+              value: finale_only
+            - label: Winner & Finale
+              value: winner_and_finale
+            - label: Full Show Host
+              value: full_show_host
+    allow_tv_overview_while_staged:
+      name: Allow TV Overview While Staged
+      description: Permit switching the TV Dashboard back to Overview while a Stage Room is armed.
+      required: false
+      selector:
+        boolean:
+    suspend_on_tv_overview:
+      name: Suspend Stage on TV Overview
+      description: Pause Stage Effects and restore lights whenever the TV switches to Overview.
+      required: false
+      selector:
+        boolean:
+    auto_return_enabled:
+      name: Auto-Return TV to Staged Room
+      description: Automatically return the TV Dashboard from Overview back to the staged room.
+      required: false
+      selector:
+        boolean:
+    auto_return_seconds:
+      name: Auto-Return Delay (seconds)
+      description: Delay before returning TV to the staged room (5 to 300 seconds).
+      required: false
+      selector:
+        number:
+          min: 5
+          max: 300
+          step: 5
 
 trigger_stage_cue:
   name: Trigger Stage Cue
-  description: Run an immediate Smart-Home Stage Effects light or speaker cue (strictly LAN-only).
+  description: Run an immediate Smart-Home Stage Effects light or speaker cue (HA Admin only, strictly LAN-only).
   fields:
     effect:
       name: Stage Cue
@@ -99,79 +305,125 @@ trigger_stage_cue:
             - label: Portuguese
               value: pt
 
-get_active_rooms:
-  name: Get Active Rooms
-  description: Return live room codes, statuses, Stage Room status, and TV state into a response_variable for automations and Assist.
+control_room:
+  name: Control Room
+  description: Run a lifecycle action on an active QuizRooms game room (start, pause/resume, advance next step, play again, force-close, or close all rooms) (HA Admin only).
   fields:
-    status:
-      name: Status Filter
-      description: Filter rooms by lifecycle status.
+    action:
+      name: Action
+      description: Lifecycle command to apply to the room (or close_all to end all active rooms).
+      required: true
+      selector:
+        select:
+          options:
+            - label: Start Game
+              value: start
+            - label: Pause Timer
+              value: pause
+            - label: Resume Timer
+              value: resume
+            - label: Toggle Pause
+              value: toggle_pause
+            - label: Advance Next Step (Reveal / Next Question / Finale)
+              value: next_step
+            - label: Play Again (Return to Lobby)
+              value: play_again
+            - label: Force Close Room
+              value: close
+            - label: Close All Active Rooms
+              value: close_all
+    room_code:
+      name: Room Code
+      description: The 4-character code of the target room (required for all actions except close_all).
+      required: false
+      example: "Q7KM"
+      selector:
+        text:
+    reason:
+      name: Close Reason
+      description: Optional message shown to players when action is 'close' or 'close_all'.
+      required: false
+      selector:
+        text:
+
+set_tv_display:
+  name: Set TV Dashboard Display
+  description: Steer the QuizRooms TV Studio Dashboard between Overview and Follow mode or update its theme (HA Admin only).
+  fields:
+    mode:
+      name: TV Mode
+      description: Show the multi-room Overview grid or Follow a specific room.
       required: false
       selector:
         select:
           options:
-            - label: All
-              value: all
-            - label: Lobby
-              value: lobby
-            - label: In Progress
-              value: in_progress
-            - label: Finished
-              value: finished
-    visibility:
-      name: Visibility Filter
-      description: Filter rooms by public or private visibility.
+            - label: Overview (All Public Rooms)
+              value: overview
+            - label: Follow Specific Room
+              value: follow
+    room_code:
+      name: Room Code
+      description: Target 4-character room code when mode is follow.
+      required: false
+      example: "Q7KM"
+      selector:
+        text:
+    theme:
+      name: TV Theme
+      description: Display theme override for /quizrooms/tv.
       required: false
       selector:
         select:
           options:
-            - label: All
-              value: all
-            - label: Public
-              value: public
-            - label: Private
-              value: private
-    kids_mode:
-      name: Early Learner Mode Filter
-      description: Filter strictly to Early Learner rooms (true) or Standard rooms (false).
+            - label: Auto (System)
+              value: auto
+            - label: Light
+              value: light
+            - label: Dark
+              value: dark
+
+configure_server:
+  name: Configure QuizRooms Server
+  description: Update maximum concurrent rooms (persisted across restarts) or reload trivia packs from disk off the event loop (HA Admin only).
+  fields:
+    max_rooms:
+      name: Max Concurrent Rooms
+      description: Maximum concurrent active rooms allowed (1 to 50; graceful mid-game lowering).
+      required: false
+      selector:
+        number:
+          min: 1
+          max: 50
+          step: 1
+    reload_packs:
+      name: Reload Trivia Packs
+      description: Set true to reload built-in and custom trivia packs from disk without disrupting running games.
       required: false
       selector:
         boolean:
 
-get_packs:
-  name: Get Installed Packs
-  description: Return installed trivia pack IDs, titles, languages, and question counts into a response_variable.
+open_tv_dashboard:
+  name: Open TV Dashboard on Smart TV
+  description: Open the QuizRooms TV Studio Dashboard web page on a connected supported Smart TV media player (LG webOS, Android TV / Google TV, or Samsung Smart TV) (HA Admin only).
   fields:
-    language:
-      name: Language Filter
-      description: Optional 2-letter language code (e.g. en, ar).
+    entity_id:
+      name: Smart TV Media Player
+      description: Supported connected Smart TV media_player entity ID.
+      required: true
+      example: "media_player.living_room_tv"
+      selector:
+        entity:
+          domain: media_player
+    url:
+      name: Dashboard URL Override
+      description: Optional custom TV URL (defaults to the local LAN QuizRooms /quizrooms/tv URL).
       required: false
-      example: "en"
       selector:
         text:
-    audience:
-      name: Audience Filter
-      description: Filter by standard or Early Learner packs.
-      required: false
-      selector:
-        select:
-          options:
-            - label: All
-              value: all
-            - label: Standard Trivia
-              value: standard
-            - label: Early Learner
-              value: kids
-    open_ended:
-      name: Open-Ended Filter
-      description: Filter strictly to Open-Ended packs (true) or regular packs (false).
-      required: false
-      selector:
-        boolean:
 
 create_room:
   name: Create Room
-  description: Create a new QuizRooms lobby from an automation, dashboard button, or Assist routine, with optional Stage arming and Smart TV launch.
+  description: Create a new QuizRooms lobby from an automation, dashboard button, or Assist routine, with optional Stage arming and Smart TV launch (HA Admin only).
   fields:
     pack_ids:
       name: Pack IDs
@@ -299,84 +551,72 @@ create_room:
       selector:
         boolean:
 
-set_day_schedule:
-  name: Set Day Schedule
-  description: Configure open hours and enabled status for a specific weekday (or weekdays/weekend/all) in the built-in QuizRooms weekly schedule.
+get_active_rooms:
+  name: Get Active Rooms
+  description: Return live room codes, statuses, Stage Room status, and TV state into a response_variable (read-only; private rooms are redacted for non-admin callers).
   fields:
-    day:
-      name: Day or Group
-      description: Target weekday or preset group to update.
-      required: true
+    status:
+      name: Status Filter
+      description: Filter rooms by lifecycle status.
+      required: false
       selector:
         select:
           options:
-            - label: Monday
-              value: mon
-            - label: Tuesday
-              value: tue
-            - label: Wednesday
-              value: wed
-            - label: Thursday
-              value: thu
-            - label: Friday
-              value: fri
-            - label: Saturday
-              value: sat
-            - label: Sunday
-              value: sun
-            - label: Weekdays (Mon–Fri)
-              value: weekdays
-            - label: Weekend (Sat–Sun)
-              value: weekend
-            - label: All Days
+            - label: All
               value: all
-    enabled:
-      name: Enabled
-      description: Whether QuizRooms is allowed to open on the target day(s).
+            - label: Lobby
+              value: lobby
+            - label: In Progress
+              value: in_progress
+            - label: Finished
+              value: finished
+    visibility:
+      name: Visibility Filter
+      description: Filter rooms by public or private visibility.
+      required: false
+      selector:
+        select:
+          options:
+            - label: All
+              value: all
+            - label: Public
+              value: public
+            - label: Private
+              value: private
+    kids_mode:
+      name: Early Learner Mode Filter
+      description: Filter strictly to Early Learner rooms (true) or Standard rooms (false).
       required: false
       selector:
         boolean:
-    windows:
-      name: Open Time Windows
-      description: 'Up to 3 daily time windows as a list of {start, end} HH:MM objects (e.g. [{"start": "16:00", "end": "19:00"}]).'
-      required: false
-      example:
-        - start: "16:00"
-          end: "19:00"
-      selector:
-        object:
 
-set_access_override:
-  name: Set Temporary Access Override
-  description: Temporarily grant bonus open time, lock QuizRooms for a fixed duration, or clear an active override without modifying the weekly schedule.
+get_packs:
+  name: Get Installed Packs
+  description: Return installed trivia pack IDs, titles, languages, and question counts into a response_variable (read-only).
   fields:
-    mode:
-      name: Override Mode
-      description: Grant temporary open access, temporarily lock QuizRooms, or clear the active override.
-      required: true
+    language:
+      name: Language Filter
+      description: Optional 2-letter language code (e.g. en, ar).
+      required: false
+      example: "en"
+      selector:
+        text:
+    audience:
+      name: Audience Filter
+      description: Filter by standard or Early Learner packs.
+      required: false
       selector:
         select:
           options:
-            - label: Grant Bonus Open Time
-              value: open_for
-            - label: Temporarily Lock QuizRooms
-              value: close_for
-            - label: Clear Active Override
-              value: clear
-    duration_minutes:
-      name: Duration (minutes)
-      description: Duration for open_for or close_for override (5 to 720 minutes).
+            - label: All
+              value: all
+            - label: Standard Trivia
+              value: standard
+            - label: Early Learner
+              value: kids
+    open_ended:
+      name: Open-Ended Filter
+      description: Filter strictly to Open-Ended packs (true) or regular packs (false).
       required: false
-      default: 30
       selector:
-        number:
-          min: 5
-          max: 720
-          step: 5
-    custom_message:
-      name: Custom Closed Message
-      description: Optional short message shown on /play and /tv during a temporary lockdown (max 160 characters).
-      required: false
-      example: "Homework time! Opens at 6:00 PM."
-      selector:
-        text:
+        boolean:

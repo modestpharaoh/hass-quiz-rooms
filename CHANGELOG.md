@@ -6,6 +6,37 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [2.0.0] - 2026-11-30
+
+**Hard Admin-Only Security Boundary:** Retired all writable Home Assistant entities so non-admin Home Assistant accounts can never bypass parental schedules, lift locks, reset daily playtime, or drive smart-home devices — replacing them with strictly read-only status/diagnostic sensors and HA-Admin-only actions.
+
+### Breaking Changes
+- **Zero Writable Home Assistant Entities (`PLATFORMS = ("binary_sensor", "sensor")`):**
+  - Removed all 29 writable Home Assistant entities (`switch.py`, `button.py`, `number.py`, `select.py`). Home Assistant permits any authenticated non-admin user to operate `switch.*`, `button.*`, `number.*`, and `select.*` entities; retiring them makes the *"non-admin accounts cannot lift parental schedules or control devices"* promise strictly enforceable at the backend.
+  - On upgrade from `v1.x`, QuizRooms automatically migrates any previously saved `number.quizrooms_max_rooms` value into `ConfigEntry.options["max_rooms"]` and cleans up orphaned `switch`/`button`/`number`/`select` Entity Registry entries for the integration.
+- **Migration Guide (`v1.6.0` → `v2.0.0`):**
+  - **Access & Schedule Controls** (`switch.quizrooms_enabled`, `switch.quizrooms_schedule_enabled`, `switch.quizrooms_schedule_*`, `number.quizrooms_daily_time_limit`, `select.quizrooms_schedule_source`, `select.quizrooms_closing_policy`, `select.quizrooms_lockdown_scope`, `button.quizrooms_reset_daily_playtime`) → **`quizrooms.configure_access`** *(HA Admin Only)* & **`quizrooms.set_day_schedule`** *(HA Admin Only)*; read status via `binary_sensor.quizrooms_open`, `binary_sensor.quizrooms_master_enabled`, `binary_sensor.quizrooms_schedule_enabled`, `sensor.quizrooms_daily_playtime`, `sensor.quizrooms_next_schedule_change`.
+  - **Grant Bonus Time** (`button.quizrooms_grant_bonus_time`) → **`quizrooms.set_access_override`** (`mode: open_for`; omitting `duration_minutes` uses `bonus_step_minutes`).
+  - **Stage Effects Controls** (`switch.quizrooms_stage_effects`, `select.quizrooms_stage_room`, `select.quizrooms_stage_light_preset`, `select.quizrooms_stage_speaker_preset`, `switch.quizrooms_stage_*`, `number.quizrooms_stage_auto_return_seconds`) → **`quizrooms.configure_stage`** *(HA Admin Only, LAN-only)*; read status via `binary_sensor.quizrooms_stage_active`, `binary_sensor.quizrooms_stage_effects_enabled`, `sensor.quizrooms_stage_room`.
+  - **Restore Stage Lights** (`button.quizrooms_restore_stage_lights`) → **`quizrooms.trigger_stage_cue`** (`effect: restore_lights`).
+  - **TV Follow & Theme** (`select.quizrooms_tv_followed_room`, `select.quizrooms_tv_theme`) → **`quizrooms.set_tv_display`** *(HA Admin Only)*; read status via `sensor.quizrooms_tv_status`.
+  - **Close All Rooms** (`button.quizrooms_close_all_rooms`) → **`quizrooms.control_room`** (`action: close_all`).
+  - **Max Rooms & Reload Packs** (`number.quizrooms_max_rooms`, `button.quizrooms_reload_packs`) → **`quizrooms.configure_server`** *(HA Admin Only)*; read capacity via `sensor.quizrooms_max_rooms`.
+
+### Added
+- **13 Strictly Read-Only Home Assistant Entities (`binary_sensor.py`, `sensor.py`):**
+  - **5 `binary_sensor` entities:** `binary_sensor.quizrooms_open`, `binary_sensor.quizrooms_master_enabled`, `binary_sensor.quizrooms_schedule_enabled` (`DIAGNOSTIC`), `binary_sensor.quizrooms_stage_active`, `binary_sensor.quizrooms_stage_effects_enabled` (`DIAGNOSTIC`).
+  - **8 `sensor` entities:** `sensor.quizrooms_active_games`, `sensor.quizrooms_active_players`, `sensor.quizrooms_daily_playtime`, `sensor.quizrooms_next_schedule_change`, `sensor.quizrooms_stage_room`, `sensor.quizrooms_tv_status`, `sensor.quizrooms_max_rooms` (`DIAGNOSTIC`), `sensor.quizrooms_installed_packs` (`DIAGNOSTIC`).
+- **4 New HA-Admin-Only Actions (`__init__.py`, `services.yaml`, `admin-panel.js`):**
+  - Added `quizrooms.configure_access`, `quizrooms.configure_stage`, `quizrooms.set_tv_display`, and `quizrooms.configure_server`, plus `action: close_all` on `quizrooms.control_room` (10 HA-Admin-only actions + 2 read-only query actions = **12 actions total**).
+  - Updated `<quizrooms-admin-panel>` to call `quizrooms.configure_server` for `max_rooms` updates and pack reloads, and persisted `max_rooms` in `ConfigEntry.options["max_rooms"]`.
+
+### Security & Privacy
+- **100% Admin-Gated Home Assistant Mutation Surface:** All 10 mutating or device-acting actions are registered with `homeassistant.helpers.service.async_register_admin_service`, and zero writable entities exist — preventing non-admin Home Assistant users from bypassing parental controls or actuating home devices.
+- **Private Room Redaction Across Read-Only Entities:** Redacted `private` room join codes and room names from `sensor.quizrooms_active_games`, `sensor.quizrooms_active_players`, `sensor.quizrooms_stage_room`, `sensor.quizrooms_tv_status`, and `binary_sensor.quizrooms_stage_active` (exposing aggregate counts like `public_room_count` / `private_room_count` and `"Private"` labels instead).
+
+---
+
 ## [1.6.0] - 2026-11-29
 
 HACS Default security, reliability & memory-lifecycle release.

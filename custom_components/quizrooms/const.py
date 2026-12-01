@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "quizrooms"
-VERSION = "1.6.0"
+VERSION = "2.0.0"
 
 # Config & Options keys
 CONF_ALLOW_EXTERNAL_ACCESS = "allow_external_access"
@@ -11,6 +11,7 @@ CONF_ALLOWED_SUBNETS = "allowed_subnets"
 CONF_CUSTOM_LAN_BASE_URL = "custom_lan_base_url"
 CONF_STAGE_EFFECTS = "stage_effects"
 CONF_ACCESS_SCHEDULE = "access_schedule"
+CONF_MAX_ROOMS = "max_rooms"
 
 DEFAULT_ALLOW_EXTERNAL_ACCESS = False
 DEFAULT_ALLOWED_SUBNETS = ""
@@ -228,14 +229,18 @@ THEME_DARK = "dark"
 ALLOWED_THEMES = (THEME_AUTO, THEME_LIGHT, THEME_DARK)
 
 # Services (Home Assistant Actions)
-SERVICE_CONTROL_ROOM = "control_room"
-SERVICE_OPEN_TV_DASHBOARD = "open_tv_dashboard"
-SERVICE_TRIGGER_STAGE_CUE = "trigger_stage_cue"
-SERVICE_GET_ACTIVE_ROOMS = "get_active_rooms"
-SERVICE_GET_PACKS = "get_packs"
-SERVICE_CREATE_ROOM = "create_room"
+SERVICE_CONFIGURE_ACCESS = "configure_access"
 SERVICE_SET_DAY_SCHEDULE = "set_day_schedule"
 SERVICE_SET_ACCESS_OVERRIDE = "set_access_override"
+SERVICE_CONFIGURE_STAGE = "configure_stage"
+SERVICE_TRIGGER_STAGE_CUE = "trigger_stage_cue"
+SERVICE_CONTROL_ROOM = "control_room"
+SERVICE_SET_TV_DISPLAY = "set_tv_display"
+SERVICE_CONFIGURE_SERVER = "configure_server"
+SERVICE_CREATE_ROOM = "create_room"
+SERVICE_OPEN_TV_DASHBOARD = "open_tv_dashboard"
+SERVICE_GET_ACTIVE_ROOMS = "get_active_rooms"
+SERVICE_GET_PACKS = "get_packs"
 
 ALLOWED_ROOM_CONTROL_ACTIONS = (
     "start",
@@ -245,6 +250,7 @@ ALLOWED_ROOM_CONTROL_ACTIONS = (
     "next_step",
     "play_again",
     "close",
+    "close_all",
 )
 ALLOWED_STAGE_CUES = (
     "amber_countdown",
@@ -289,5 +295,6 @@ CUSTOM_PACKS_REL_DIR = "quizrooms/packs"
 ROOM_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 ROOM_CODE_LENGTH = 4
 
-# Entity platforms
-PLATFORMS = ("number", "sensor", "binary_sensor", "switch", "select", "button")
+# Entity platforms (strictly read-only observability; all mutating controls use admin-only services)
+PLATFORMS = ("binary_sensor", "sensor")
+RETIRED_ENTITY_DOMAINS = ("switch", "button", "number", "select")

@@ -6,7 +6,7 @@ This document describes the architecture, state machine, persistence model, enfo
 
 ## 1. Design Goals
 
-1. **Dual-Control Symmetry:** Every access rule and quick override is controllable from both the **QuizRooms Admin Sidebar Panel** (persistent header toggle + **Access & Schedule** tab) and **native Home Assistant entities & actions** (dashboards, scenes, Assist voice, NFC tags, and automations).
+1. **Admin-Only Dual Control (Zero Writable Entities):** Every access rule, schedule window, daily timer reset, and quick override is controllable from both the **QuizRooms Admin Sidebar Panel** (persistent header toggle + **Access & Schedule** tab) and **HA-Admin-only actions** (`quizrooms.configure_access`, `quizrooms.set_day_schedule`, `quizrooms.set_access_override`) — while live status and diagnostics are exposed via **strictly read-only `binary_sensor` and `sensor` entities** so non-admin Home Assistant accounts can never bypass parental rules.
 2. **Kids Screen-Time Safety:** Combines a global kill switch, per-day multi-window open hours (or a linked Home Assistant `schedule.*` helper), and an optional daily active-playtime budget persisted across Home Assistant restarts.
 3. **Graceful Closing Experience:** Defaults to **`finish_current_game`** so closing time never abruptly cuts off a round mid-question — warning players ahead of time, blocking new games/rematches, letting active games reach the finale (within a configurable max grace cap), and then cleanly closing and restoring Stage Lights.
 4. **Hard Server-Side Enforcement:** Closure is enforced in backend HTTP views (`423 Locked`), WebSocket handlers (`quizrooms_closed` / `quizrooms_closing`), and Home Assistant actions — never just as a client-side overlay.
@@ -174,7 +174,7 @@ Included in `GET /quizrooms/api/public/bootstrap`, WS `hello`, WS `lobby_update`
 | `WS start_game` / `play_again` | Allowed | Error `quizrooms_closing` | Error `quizrooms_closed` | Blocked for kids rooms |
 | `WS submit_answer` / `next_step` / `submit_bonus_wager` | Allowed | Allowed for `in_progress` rooms | Error `quizrooms_closed` | Allowed for general rooms |
 | `HA quizrooms.create_room` *(HA Admin)* | Allowed | Blocked unless `bypass_schedule: true` | Blocked unless `bypass_schedule: true` | Blocked for kids rooms unless `bypass_schedule: true` |
-| `HA quizrooms.set_day_schedule` & `set_access_override` *(HA Admin)* | **HA Admin Only** | **HA Admin Only** | **HA Admin Only** | **HA Admin Only** |
+| `HA quizrooms.configure_access`, `set_day_schedule` & `set_access_override` *(HA Admin)* | **HA Admin Only** | **HA Admin Only** | **HA Admin Only** | **HA Admin Only** |
 | `POST /quizrooms/api/admin/schedule` & `/override` | **Always Allowed (HA Admin)** | **Always Allowed (HA Admin)** | **Always Allowed (HA Admin)** | **Always Allowed (HA Admin)** |
 
 ---
@@ -193,7 +193,7 @@ Included in `GET /quizrooms/api/public/bootstrap`, WS `hello`, WS `lobby_update`
 
 ## 7. Security & LAN-Only Invariants
 
-- **Admin Auth Required (HTTP & HA Services):** `/quizrooms/api/admin/schedule` and `/quizrooms/api/admin/schedule/override` enforce `requires_auth = True` + `_require_ha_admin(request)` (`403` for non-admin HA users), and all 6 mutating/device-acting HA services (`set_day_schedule`, `set_access_override`, `create_room`, `control_room`, `open_tv_dashboard`, `trigger_stage_cue`) are registered via `homeassistant.helpers.service.async_register_admin_service` so non-admin HA accounts (e.g., kids) receive `Unauthorized` if they attempt to lift schedules or trigger devices.
+- **Strict Admin-Only Control Surface (Zero Writable Entities + Admin Services):** QuizRooms exposes **zero writable Home Assistant entities** (`PLATFORMS = ("binary_sensor", "sensor")`), so non-admin HA accounts (e.g., kids) cannot toggle schedules, reset daily playtime, or lift lockdowns from dashboards or Developer Tools. `/quizrooms/api/admin/schedule` and `/quizrooms/api/admin/schedule/override` enforce `requires_auth = True` + `_require_ha_admin(request)` (`403` for non-admin HA users), and all **10 mutating/device-acting HA services** (`configure_access`, `set_day_schedule`, `set_access_override`, `configure_stage`, `trigger_stage_cue`, `control_room`, `set_tv_display`, `configure_server`, `open_tv_dashboard`, `create_room`) are registered via `homeassistant.helpers.service.async_register_admin_service` (raising `Unauthorized` for non-admin users).
 - **Stage Lights Restored on Lockdown:** Closing rooms due to Master Switch OFF, schedule close, or daily limit automatically disarms `stage_room_code`, cancels active stage pulses, and restores snapshotted lights.
 - **LAN-Only Event Bus Gate:** `quizrooms_availability_changed` and `quizrooms_closing_soon` are strictly gated behind `coordinator.is_stage_events_allowed()` (`allow_external_access == False`).
 - **Verified by Automated Tests:** Full coverage in `tests/test_access_schedule.py` (window math, precedence, midnight rollover, `Store` restart persistence, graceful vs. immediate close, `kids_only` scope, `423` HTTP & WS enforcement, HA `schedule.*` tracking, input/XSS hardening, and zero-leak unload).

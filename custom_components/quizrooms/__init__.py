@@ -11,20 +11,35 @@ from homeassistant.components import frontend, panel_custom
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.service import async_register_admin_service
 import homeassistant.core as ha_core
 
 from .access_schedule import AccessDeniedError, AccessScheduleError
 from .const import (
+    ALLOWED_CLOSING_POLICIES,
+    ALLOWED_LIGHT_PRESETS,
+    ALLOWED_LOCKDOWN_SCOPES,
     ALLOWED_ROOM_CONTROL_ACTIONS,
     ALLOWED_ROOM_DIFFICULTIES,
+    ALLOWED_SCHEDULE_SOURCES,
     ALLOWED_SPEAKER_LANGUAGES,
+    ALLOWED_SPEAKER_PRESETS,
     ALLOWED_STAGE_CUES,
+    ALLOWED_THEMES,
     ALLOWED_TIMERS,
+    ALLOWED_TV_MODES,
     ALLOWED_VISIBILITIES,
     AUDIENCE_KIDS,
+    CONF_MAX_ROOMS,
     DOMAIN,
+    MAX_MAX_ROOMS,
+    MIN_MAX_ROOMS,
     PLATFORMS,
+    RETIRED_ENTITY_DOMAINS,
+    SERVICE_CONFIGURE_ACCESS,
+    SERVICE_CONFIGURE_SERVER,
+    SERVICE_CONFIGURE_STAGE,
     SERVICE_CONTROL_ROOM,
     SERVICE_CREATE_ROOM,
     SERVICE_GET_ACTIVE_ROOMS,
@@ -32,6 +47,7 @@ from .const import (
     SERVICE_OPEN_TV_DASHBOARD,
     SERVICE_SET_ACCESS_OVERRIDE,
     SERVICE_SET_DAY_SCHEDULE,
+    SERVICE_SET_TV_DISPLAY,
     SERVICE_TRIGGER_STAGE_CUE,
     TV_MODE_FOLLOW,
     URL_ADMIN_PANEL_JS,
@@ -74,23 +90,79 @@ def _vol_all(*validators: Any) -> Any:
     all_fn = getattr(vol, "All", None)
     return all_fn(*validators) if callable(all_fn) else validators
 
-SCHEMA_CONTROL_ROOM = vol.Schema(
+
+SCHEMA_CONFIGURE_ACCESS = vol.Schema(
     {
-        vol.Required("room_code"): str,
-        vol.Required("action"): vol.In(ALLOWED_ROOM_CONTROL_ACTIONS),
-        vol.Optional("reason"): str,
+        vol.Optional("enabled"): bool,
+        vol.Optional("schedule_enabled"): bool,
+        vol.Optional("schedule_source"): vol.In(ALLOWED_SCHEDULE_SOURCES),
+        vol.Optional("ha_schedule_entity"): str,
+        vol.Optional("daily_limit_minutes"): _coerce_non_bool_int,
+        vol.Optional("closing_policy"): vol.In(ALLOWED_CLOSING_POLICIES),
+        vol.Optional("lockdown_scope"): vol.In(ALLOWED_LOCKDOWN_SCOPES),
+        vol.Optional("closing_warning_minutes"): _coerce_non_bool_int,
+        vol.Optional("grace_max_minutes"): _coerce_non_bool_int,
+        vol.Optional("bonus_step_minutes"): _coerce_non_bool_int,
+        vol.Optional("custom_closed_message"): str,
+        vol.Optional("reset_daily_playtime"): bool,
     }
 )
-SCHEMA_OPEN_TV_DASHBOARD = vol.Schema(
+SCHEMA_SET_DAY_SCHEDULE = vol.Schema(
     {
-        vol.Required("entity_id"): str,
-        vol.Optional("url"): str,
+        vol.Required("day"): vol.In((*WEEKDAY_KEYS, "weekdays", "weekend", "all")),
+        vol.Optional("enabled"): bool,
+        vol.Optional("windows"): list,
+    }
+)
+SCHEMA_SET_ACCESS_OVERRIDE = vol.Schema(
+    {
+        vol.Required("mode"): vol.In(("open_for", "close_for", "clear")),
+        vol.Optional("duration_minutes"): _coerce_non_bool_int,
+        vol.Optional("custom_message"): str,
+    }
+)
+SCHEMA_CONFIGURE_STAGE = vol.Schema(
+    {
+        vol.Optional("enabled"): bool,
+        vol.Optional("stage_room_code"): str,
+        vol.Optional("light_preset"): vol.In(ALLOWED_LIGHT_PRESETS),
+        vol.Optional("speaker_preset"): vol.In(ALLOWED_SPEAKER_PRESETS),
+        vol.Optional("allow_tv_overview_while_staged"): bool,
+        vol.Optional("suspend_on_tv_overview"): bool,
+        vol.Optional("auto_return_enabled"): bool,
+        vol.Optional("auto_return_seconds"): _coerce_non_bool_int,
     }
 )
 SCHEMA_TRIGGER_STAGE_CUE = vol.Schema(
     {
         vol.Required("effect"): vol.In(ALLOWED_STAGE_CUES),
         vol.Optional("language"): vol.In(ALLOWED_SPEAKER_LANGUAGES),
+    }
+)
+SCHEMA_CONTROL_ROOM = vol.Schema(
+    {
+        vol.Required("action"): vol.In(ALLOWED_ROOM_CONTROL_ACTIONS),
+        vol.Optional("room_code"): str,
+        vol.Optional("reason"): str,
+    }
+)
+SCHEMA_SET_TV_DISPLAY = vol.Schema(
+    {
+        vol.Optional("mode"): vol.In(ALLOWED_TV_MODES),
+        vol.Optional("room_code"): str,
+        vol.Optional("theme"): vol.In(ALLOWED_THEMES),
+    }
+)
+SCHEMA_CONFIGURE_SERVER = vol.Schema(
+    {
+        vol.Optional("max_rooms"): _coerce_non_bool_int,
+        vol.Optional("reload_packs"): bool,
+    }
+)
+SCHEMA_OPEN_TV_DASHBOARD = vol.Schema(
+    {
+        vol.Required("entity_id"): str,
+        vol.Optional("url"): str,
     }
 )
 SCHEMA_GET_ACTIVE_ROOMS = vol.Schema(
@@ -126,20 +198,65 @@ SCHEMA_CREATE_ROOM = vol.Schema(
         vol.Optional("bypass_schedule", default=False): bool,
     }
 )
-SCHEMA_SET_DAY_SCHEDULE = vol.Schema(
-    {
-        vol.Required("day"): vol.In((*WEEKDAY_KEYS, "weekdays", "weekend", "all")),
-        vol.Optional("enabled"): bool,
-        vol.Optional("windows"): list,
-    }
+
+ALL_REGISTERED_SERVICES: tuple[str, ...] = (
+    SERVICE_CONFIGURE_ACCESS,
+    SERVICE_SET_DAY_SCHEDULE,
+    SERVICE_SET_ACCESS_OVERRIDE,
+    SERVICE_CONFIGURE_STAGE,
+    SERVICE_TRIGGER_STAGE_CUE,
+    SERVICE_CONTROL_ROOM,
+    SERVICE_SET_TV_DISPLAY,
+    SERVICE_CONFIGURE_SERVER,
+    SERVICE_OPEN_TV_DASHBOARD,
+    SERVICE_CREATE_ROOM,
+    SERVICE_GET_ACTIVE_ROOMS,
+    SERVICE_GET_PACKS,
 )
-SCHEMA_SET_ACCESS_OVERRIDE = vol.Schema(
-    {
-        vol.Required("mode"): vol.In(("open_for", "close_for", "clear")),
-        vol.Optional("duration_minutes"): _coerce_non_bool_int,
-        vol.Optional("custom_message"): str,
-    }
-)
+
+
+async def _async_cleanup_retired_entities(
+    hass: HomeAssistant, entry: ConfigEntry, coordinator: QuizRoomsCoordinator
+) -> None:
+    """Remove retired writable v1.x entities from the Entity Registry on upgrade to v2.0+."""
+    # Migrate any previously restored number.quizrooms_max_rooms value once if not yet persisted
+    if CONF_MAX_ROOMS not in (getattr(entry, "options", None) or {}):
+        states = getattr(hass, "states", None)
+        old_max_state = states.get("number.quizrooms_max_rooms") if states is not None else None
+        raw_val = getattr(old_max_state, "state", None) if old_max_state is not None else None
+        if raw_val not in (None, "", "unknown", "unavailable"):
+            try:
+                migrated = max(MIN_MAX_ROOMS, min(MAX_MAX_ROOMS, int(round(float(str(raw_val))))))
+                await coordinator.async_set_max_rooms(migrated)
+            except (TypeError, ValueError):
+                pass
+
+    get_reg = getattr(er, "async_get", None)
+    if not callable(get_reg):
+        return
+    try:
+        ent_reg = get_reg(hass)
+    except Exception:  # pragma: no cover - defensive across HA versions
+        return
+    remove_fn = getattr(ent_reg, "async_remove", None)
+    entities = getattr(ent_reg, "entities", None)
+    if not callable(remove_fn) or not isinstance(entities, dict):
+        return
+
+    entry_id = getattr(entry, "entry_id", None)
+    to_remove: list[str] = []
+    for entity_id, reg_entry in list(entities.items()):
+        if getattr(reg_entry, "config_entry_id", None) != entry_id:
+            continue
+        domain = str(getattr(reg_entry, "domain", "") or entity_id.split(".", 1)[0]).lower()
+        if domain in RETIRED_ENTITY_DOMAINS:
+            to_remove.append(str(entity_id))
+
+    for entity_id in to_remove:
+        try:
+            remove_fn(entity_id)
+        except Exception:  # pragma: no cover - defensive
+            _LOGGER.debug("Could not remove retired QuizRooms entity %s", entity_id)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -153,6 +270,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await coordinator.async_initialize()
     domain_data["coordinator"] = coordinator
     domain_data["entry_id"] = entry.entry_id
+
+    await _async_cleanup_retired_entities(hass, entry, coordinator)
 
     # Register HTTP views & WebSocket endpoint once (views dynamically resolve live coordinator
     # and enforce NetworkGuard / HA auth directly after Home Assistant's own auth middleware).
@@ -189,8 +308,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
 
     # Register streamlined HA Actions (Services):
-    # - Mutating / device-acting services require HA Admin via async_register_admin_service.
-    # - Read-only query services (get_active_rooms, get_packs) remain available to any HA user.
+    # - All 10 mutating / device-acting services require HA Admin via async_register_admin_service.
+    # - Only the 2 read-only query services (get_active_rooms, get_packs) allow non-admin users.
     def _register_admin_service(
         service_name: str, handler: Any, schema: vol.Schema, supports_response: Any = None
     ) -> None:
@@ -226,10 +345,127 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 pass
         hass.services.async_register(DOMAIN, service_name, handler, schema=schema)
 
-    async def handle_control_room(call: ServiceCall) -> None:
-        code = str(call.data["room_code"]).strip().upper()
-        action = str(call.data["action"]).strip().lower()
+    async def handle_configure_access(call: ServiceCall) -> None:
         try:
+            int_fields = (
+                "daily_limit_minutes",
+                "closing_warning_minutes",
+                "grace_max_minutes",
+                "bonus_step_minutes",
+            )
+            config_keys = (
+                "enabled",
+                "schedule_enabled",
+                "schedule_source",
+                "ha_schedule_entity",
+                "closing_policy",
+                "lockdown_scope",
+                "custom_closed_message",
+                *int_fields,
+            )
+            updates: dict[str, Any] = {}
+            for key in config_keys:
+                if key in call.data and call.data[key] is not None:
+                    val = call.data[key]
+                    if key in int_fields:
+                        val = _coerce_non_bool_int(val)
+                    updates[key] = val
+
+            reset_playtime = bool(call.data.get("reset_daily_playtime", False))
+            if not updates and not reset_playtime:
+                raise HomeAssistantError("Provide at least one access setting or reset_daily_playtime: true.")
+            if updates:
+                await coordinator.async_update_access_schedule(updates)
+            if reset_playtime:
+                await coordinator.async_reset_daily_playtime()
+        except (AccessScheduleError, ValueError) as err:
+            msg = getattr(err, "message", None) or str(err)
+            raise HomeAssistantError(msg) from err
+
+    async def handle_set_day_schedule(call: ServiceCall) -> None:
+        try:
+            await coordinator.async_set_day_schedule(
+                str(call.data["day"]),
+                enabled=call.data.get("enabled"),
+                windows=call.data.get("windows"),
+            )
+        except AccessScheduleError as err:
+            raise HomeAssistantError(err.message) from err
+
+    async def handle_set_access_override(call: ServiceCall) -> None:
+        mode = str(call.data["mode"]).strip().lower()
+        raw_dur = call.data.get("duration_minutes")
+        try:
+            dur = _coerce_non_bool_int(raw_dur) if raw_dur is not None else None
+            if mode == "open_for" and dur is None:
+                dur = coordinator.access_schedule.config.bonus_step_minutes
+            await coordinator.async_set_access_override(
+                mode=mode,
+                duration_minutes=dur,
+                custom_message=call.data.get("custom_message"),
+                add_bonus_budget=(mode == "open_for"),
+            )
+        except (AccessScheduleError, ValueError) as err:
+            msg = getattr(err, "message", None) or str(err)
+            raise HomeAssistantError(msg) from err
+
+    async def handle_configure_stage(call: ServiceCall) -> None:
+        if not coordinator.is_stage_events_allowed():
+            raise HomeAssistantError(
+                "Smart-Home Stage Effects & HA Events are disabled while External Access is enabled."
+            )
+        try:
+            cfg_fields = (
+                "enabled",
+                "light_preset",
+                "speaker_preset",
+                "allow_tv_overview_while_staged",
+                "suspend_on_tv_overview",
+                "auto_return_enabled",
+                "auto_return_seconds",
+            )
+            has_cfg_update = any(k in call.data and call.data[k] is not None for k in cfg_fields)
+            has_room_update = "stage_room_code" in call.data and call.data["stage_room_code"] is not None
+            if not has_cfg_update and not has_room_update:
+                raise HomeAssistantError("Provide at least one Stage Effects setting or stage_room_code.")
+
+            if has_cfg_update:
+                cfg = coordinator.stage_director.config.to_dict()
+                for key in cfg_fields:
+                    if key in call.data and call.data[key] is not None:
+                        val = call.data[key]
+                        if key == "auto_return_seconds":
+                            val = max(5, min(300, _coerce_non_bool_int(val)))
+                        cfg[key] = val
+                await coordinator.async_update_stage_config(cfg)
+
+            if has_room_update:
+                raw_code = str(call.data["stage_room_code"]).strip()
+                target_code = None if raw_code.lower() in ("", "none") else raw_code
+                await coordinator.async_set_stage_room(target_code)
+        except (StageEffectError, EngineError, ValueError) as err:
+            msg = getattr(err, "message", None) or str(err)
+            raise HomeAssistantError(msg) from err
+
+    async def handle_trigger_stage_cue(call: ServiceCall) -> None:
+        try:
+            await coordinator.async_run_stage_test(
+                str(call.data["effect"]),
+                language=call.data.get("language"),
+            )
+        except StageEffectError as err:
+            raise HomeAssistantError(err.message) from err
+
+    async def handle_control_room(call: ServiceCall) -> None:
+        action = str(call.data["action"]).strip().lower()
+        code = str(call.data.get("room_code") or "").strip().upper()
+        try:
+            if action == "close_all":
+                reason = str(call.data.get("reason") or "All rooms closed via Home Assistant.")
+                await coordinator.async_close_all_rooms(reason=reason)
+                return
+            if not code:
+                raise HomeAssistantError(f"'room_code' is required for action '{action}'.")
             if action == "start":
                 await coordinator.async_start_game(code, is_admin=True)
             elif action == "pause":
@@ -250,6 +486,43 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         except EngineError as err:
             raise HomeAssistantError(err.message) from err
 
+    async def handle_set_tv_display(call: ServiceCall) -> None:
+        raw_mode = call.data.get("mode")
+        raw_code = call.data.get("room_code")
+        raw_theme = call.data.get("theme")
+        if raw_mode is None and raw_code is None and raw_theme is None:
+            raise HomeAssistantError("Provide at least one of mode, room_code, or theme.")
+        effective_mode = str(raw_mode) if raw_mode is not None else coordinator.tv_state.mode
+        effective_code = raw_code if raw_mode is not None or raw_code is not None else coordinator.tv_state.room_code
+        try:
+            await coordinator.async_set_tv_mode(
+                mode=effective_mode,
+                room_code=effective_code,
+                theme=raw_theme,
+                is_admin=True,
+            )
+        except EngineError as err:
+            raise HomeAssistantError(err.message) from err
+
+    async def handle_configure_server(call: ServiceCall) -> None:
+        raw_max = call.data.get("max_rooms")
+        reload_packs = bool(call.data.get("reload_packs", False))
+        if raw_max is None and not reload_packs:
+            raise HomeAssistantError("Provide max_rooms and/or reload_packs: true.")
+        try:
+            if raw_max is not None:
+                val = _coerce_non_bool_int(raw_max)
+                if val < MIN_MAX_ROOMS or val > MAX_MAX_ROOMS:
+                    raise HomeAssistantError(
+                        f"max_rooms must be between {MIN_MAX_ROOMS} and {MAX_MAX_ROOMS}."
+                    )
+                await coordinator.async_set_max_rooms(val)
+            if reload_packs:
+                await coordinator.async_reload_packs()
+        except (EngineError, ValueError) as err:
+            msg = getattr(err, "message", None) or str(err)
+            raise HomeAssistantError(msg) from err
+
     async def handle_open_tv_dashboard(call: ServiceCall) -> None:
         target_url = call.data.get("url") or f"{coordinator.resolve_lan_base_url()}{URL_TV}"
         try:
@@ -261,22 +534,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         except TVLaunchError as err:
             raise HomeAssistantError(err.message) from err
 
-    async def handle_trigger_stage_cue(call: ServiceCall) -> None:
-        try:
-            await coordinator.async_run_stage_test(
-                str(call.data["effect"]),
-                language=call.data.get("language"),
-            )
-        except StageEffectError as err:
-            raise HomeAssistantError(err.message) from err
-
     async def handle_get_active_rooms(call: ServiceCall) -> dict[str, Any]:
         is_caller_admin = True
         ctx = getattr(call, "context", None)
         user_id = getattr(ctx, "user_id", None) if ctx is not None else None
         if user_id is not None:
             auth = getattr(hass, "auth", None)
-            user = await auth.async_get_user(user_id) if (auth is not None and hasattr(auth, "async_get_user")) else None
+            user = (
+                await auth.async_get_user(user_id)
+                if (auth is not None and hasattr(auth, "async_get_user"))
+                else None
+            )
             is_caller_admin = bool(user is not None and getattr(user, "is_admin", False))
 
         status_filter = str(call.data.get("status") or "all").strip().lower()
@@ -418,42 +686,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             msg = getattr(err, "message", None) or str(err)
             raise HomeAssistantError(msg) from err
 
-    async def handle_set_day_schedule(call: ServiceCall) -> None:
-        try:
-            await coordinator.async_set_day_schedule(
-                str(call.data["day"]),
-                enabled=call.data.get("enabled"),
-                windows=call.data.get("windows"),
-            )
-        except AccessScheduleError as err:
-            raise HomeAssistantError(err.message) from err
-
-    async def handle_set_access_override(call: ServiceCall) -> None:
-        mode = str(call.data["mode"]).strip().lower()
-        raw_dur = call.data.get("duration_minutes")
-        try:
-            dur = _coerce_non_bool_int(raw_dur) if raw_dur is not None else None
-            await coordinator.async_set_access_override(
-                mode=mode,
-                duration_minutes=dur,
-                custom_message=call.data.get("custom_message"),
-                add_bonus_budget=(mode == "open_for"),
-            )
-        except (AccessScheduleError, ValueError) as err:
-            msg = getattr(err, "message", None) or str(err)
-            raise HomeAssistantError(msg) from err
-
     sr_only = getattr(_SUPPORTS_RESPONSE, "ONLY", None)
     sr_optional = getattr(_SUPPORTS_RESPONSE, "OPTIONAL", None)
 
-    _register_admin_service(SERVICE_CONTROL_ROOM, handle_control_room, SCHEMA_CONTROL_ROOM)
-    _register_admin_service(SERVICE_OPEN_TV_DASHBOARD, handle_open_tv_dashboard, SCHEMA_OPEN_TV_DASHBOARD)
-    _register_admin_service(SERVICE_TRIGGER_STAGE_CUE, handle_trigger_stage_cue, SCHEMA_TRIGGER_STAGE_CUE)
-    _register_public_service(SERVICE_GET_ACTIVE_ROOMS, handle_get_active_rooms, SCHEMA_GET_ACTIVE_ROOMS, sr_only)
-    _register_public_service(SERVICE_GET_PACKS, handle_get_packs, SCHEMA_GET_PACKS, sr_only)
-    _register_admin_service(SERVICE_CREATE_ROOM, handle_create_room, SCHEMA_CREATE_ROOM, sr_optional)
+    _register_admin_service(SERVICE_CONFIGURE_ACCESS, handle_configure_access, SCHEMA_CONFIGURE_ACCESS)
     _register_admin_service(SERVICE_SET_DAY_SCHEDULE, handle_set_day_schedule, SCHEMA_SET_DAY_SCHEDULE)
     _register_admin_service(SERVICE_SET_ACCESS_OVERRIDE, handle_set_access_override, SCHEMA_SET_ACCESS_OVERRIDE)
+    _register_admin_service(SERVICE_CONFIGURE_STAGE, handle_configure_stage, SCHEMA_CONFIGURE_STAGE)
+    _register_admin_service(SERVICE_TRIGGER_STAGE_CUE, handle_trigger_stage_cue, SCHEMA_TRIGGER_STAGE_CUE)
+    _register_admin_service(SERVICE_CONTROL_ROOM, handle_control_room, SCHEMA_CONTROL_ROOM)
+    _register_admin_service(SERVICE_SET_TV_DISPLAY, handle_set_tv_display, SCHEMA_SET_TV_DISPLAY)
+    _register_admin_service(SERVICE_CONFIGURE_SERVER, handle_configure_server, SCHEMA_CONFIGURE_SERVER)
+    _register_admin_service(SERVICE_OPEN_TV_DASHBOARD, handle_open_tv_dashboard, SCHEMA_OPEN_TV_DASHBOARD)
+    _register_admin_service(SERVICE_CREATE_ROOM, handle_create_room, SCHEMA_CREATE_ROOM, sr_optional)
+    _register_public_service(SERVICE_GET_ACTIVE_ROOMS, handle_get_active_rooms, SCHEMA_GET_ACTIVE_ROOMS, sr_only)
+    _register_public_service(SERVICE_GET_PACKS, handle_get_packs, SCHEMA_GET_PACKS, sr_only)
 
     # Dynamic OptionsFlow update listener (no restart required)
     async def _async_options_updated(hass_inst: HomeAssistant, updated_entry: ConfigEntry) -> None:
@@ -478,16 +725,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if coordinator is not None:
         await coordinator.async_shutdown()
 
-    for service in (
-        SERVICE_CONTROL_ROOM,
-        SERVICE_OPEN_TV_DASHBOARD,
-        SERVICE_TRIGGER_STAGE_CUE,
-        SERVICE_GET_ACTIVE_ROOMS,
-        SERVICE_GET_PACKS,
-        SERVICE_CREATE_ROOM,
-        SERVICE_SET_DAY_SCHEDULE,
-        SERVICE_SET_ACCESS_OVERRIDE,
-    ):
+    for service in ALL_REGISTERED_SERVICES:
         if hass.services.has_service(DOMAIN, service):
             hass.services.async_remove(DOMAIN, service)
 

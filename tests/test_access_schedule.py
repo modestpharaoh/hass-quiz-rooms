@@ -35,6 +35,7 @@ from custom_components.quizrooms.const import (
     EVENT_AVAILABILITY_CHANGED,
     EVENT_CLOSING_SOON,
     LOCKDOWN_SCOPE_KIDS_ONLY,
+    SERVICE_CONFIGURE_ACCESS,
     SERVICE_CREATE_ROOM,
     SERVICE_SET_ACCESS_OVERRIDE,
     SERVICE_SET_DAY_SCHEDULE,
@@ -423,7 +424,7 @@ def test_http_ws_enforcement_admin_apis_and_ha_schedule_persistence(tmp_path: Pa
 
 
 def test_access_entities_services_and_input_validation_hardening(tmp_path: Path) -> None:
-    """Verify all new access entities, set_day_schedule/set_access_override actions, and strict input validation."""
+    """Verify read-only access sensors, admin-only configure_access/set_day_schedule/set_access_override, and strict input validation."""
     hass = _FakeHass(tmp_path)
     entry = _FakeEntry()
 
@@ -432,53 +433,55 @@ def test_access_entities_services_and_input_validation_hardening(tmp_path: Path)
         coord: QuizRoomsCoordinator = hass.data[DOMAIN]["coordinator"]
         ents = await _collect_all_entities(hass, entry)
 
-        sw_enabled = ents["switch.quizrooms_enabled"]
-        sw_sched = ents["switch.quizrooms_schedule_enabled"]
-        sw_mon = ents["switch.quizrooms_schedule_monday"]
         bs_open = ents["binary_sensor.quizrooms_open"]
+        bs_master = ents["binary_sensor.quizrooms_master_enabled"]
+        bs_sched = ents["binary_sensor.quizrooms_schedule_enabled"]
         sens_playtime = ents["sensor.quizrooms_daily_playtime"]
         sens_next = ents["sensor.quizrooms_next_schedule_change"]
-        num_limit = ents["number.quizrooms_daily_time_limit"]
-        sel_src = ents["select.quizrooms_schedule_source"]
-        sel_pol = ents["select.quizrooms_closing_policy"]
-        sel_scope = ents["select.quizrooms_lockdown_scope"]
-        btn_bonus = ents["button.quizrooms_grant_bonus_time"]
-        btn_reset = ents["button.quizrooms_reset_daily_playtime"]
 
-        assert sw_enabled.is_on is True
+        assert bs_master.is_on is True
         assert bs_open.is_on is True
+        assert bs_sched.is_on is False
         assert sens_playtime.native_value == 0
 
-        # Toggle master switch OFF -> binary_sensor.quizrooms_open turns OFF
-        await sw_enabled.async_turn_off()
+        # Toggle master OFF via admin action -> binary_sensor.quizrooms_open & master_enabled turn OFF
+        await hass.services.invoke(SERVICE_CONFIGURE_ACCESS, {"enabled": False})
+        assert bs_master.is_on is False
         assert bs_open.is_on is False
         assert bs_open.extra_state_attributes["reason"] == "manual_disabled"
-        await sw_enabled.async_turn_on()
+        await hass.services.invoke(SERVICE_CONFIGURE_ACCESS, {"enabled": True})
+        assert bs_master.is_on is True
         assert bs_open.is_on is True
 
-        # Tune schedule config entities
-        await sw_sched.async_turn_on()
-        await sw_mon.async_turn_off()
-        assert coord.access_schedule.config.weekly["mon"].enabled is False
-        await num_limit.async_set_native_value(45.0)
-        assert coord.access_schedule.config.daily_limit_minutes == 45
-        await sel_pol.async_select_option("close_immediately")
-        assert coord.access_schedule.config.closing_policy == "close_immediately"
-        await sel_scope.async_select_option("kids_only")
-        assert coord.access_schedule.config.lockdown_scope == "kids_only"
-        await sel_src.async_select_option("weekly")
+        # Tune schedule config via admin actions and verify read-only sensors reflect updates
+        await hass.services.invoke(
+            SERVICE_CONFIGURE_ACCESS,
+            {
+                "schedule_enabled": True,
+                "daily_limit_minutes": 45,
+                "closing_policy": "close_immediately",
+                "lockdown_scope": "kids_only",
+                "schedule_source": "weekly",
+            },
+        )
+        await hass.services.invoke(SERVICE_SET_DAY_SCHEDULE, {"day": "mon", "enabled": False})
+        assert bs_sched.is_on is True
+        assert bs_sched.extra_state_attributes["weekly"]["mon"]["enabled"] is False
+        assert bs_sched.extra_state_attributes["daily_limit_minutes"] == 45
+        assert bs_sched.extra_state_attributes["closing_policy"] == "close_immediately"
+        assert bs_sched.extra_state_attributes["lockdown_scope"] == "kids_only"
         assert sens_next.extra_state_attributes["state_detail"] in (
             ACCESS_STATE_OPEN,
             ACCESS_STATE_CLOSING_SOON,
             ACCESS_STATE_CLOSED,
         )
 
-        # Grant bonus & reset playtime via native buttons
+        # Grant default-step bonus time & reset playtime via admin actions
         coord.access_schedule.record_playtime_seconds(12 * 60)
         assert sens_playtime.native_value == 12
-        await btn_bonus.async_press()
+        await hass.services.invoke(SERVICE_SET_ACCESS_OVERRIDE, {"mode": "open_for"})
         assert coord.access_schedule.runtime.bonus_minutes_today == 15
-        await btn_reset.async_press()
+        await hass.services.invoke(SERVICE_CONFIGURE_ACCESS, {"reset_daily_playtime": True})
         assert sens_playtime.native_value == 0
         assert coord.access_schedule.runtime.bonus_minutes_today == 0
 
