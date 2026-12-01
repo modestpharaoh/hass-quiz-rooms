@@ -1,4 +1,4 @@
-"""Tests for number.quizrooms_max_rooms enforcement & graceful mid-game lowering."""
+"""Tests for max_rooms enforcement, option persistence, and read-only sensors."""
 
 from __future__ import annotations
 
@@ -8,12 +8,13 @@ from types import SimpleNamespace
 
 import pytest
 
+from custom_components.quizrooms.const import CONF_MAX_ROOMS
 from custom_components.quizrooms.coordinator import QuizRoomsCoordinator
 from custom_components.quizrooms.engine import EngineError, QuizEngine
-from custom_components.quizrooms.number import QuizRoomsMaxRoomsNumber
 from custom_components.quizrooms.sensor import (
     QuizRoomsActiveGamesSensor,
     QuizRoomsActivePlayersSensor,
+    QuizRoomsMaxRoomsSensor,
 )
 from tests.conftest import REPO_ROOT
 
@@ -81,41 +82,52 @@ def test_max_rooms_enforcement_and_graceful_mid_game_lowering(pack_registry, fak
     assert new_room.code in engine.rooms
 
 
-def test_number_entity_restore_and_sensors(tmp_path: Path) -> None:
+def test_max_rooms_option_persistence_and_privacy_safe_sensors(tmp_path: Path) -> None:
     fake_hass = SimpleNamespace(http=SimpleNamespace(trusted_proxies=[], use_x_forwarded_for=True))
     coord = QuizRoomsCoordinator(
         fake_hass,
         builtin_packs_dir=REPO_ROOT / "custom_components" / "quizrooms" / "packs",
         custom_packs_dir=tmp_path / "custom",
         frontend_dir=REPO_ROOT / "custom_components" / "quizrooms" / "frontend",
+        options={CONF_MAX_ROOMS: 12},
     )
     entry = SimpleNamespace(entry_id="test_entry_1")
-    num_ent = QuizRoomsMaxRoomsNumber(coord, entry)
+    max_sensor = QuizRoomsMaxRoomsSensor(coord, entry)
     games_sensor = QuizRoomsActiveGamesSensor(coord, entry)
     players_sensor = QuizRoomsActivePlayersSensor(coord, entry)
 
-    assert num_ent.native_value == 5.0
-    assert num_ent.native_min_value == 1.0
-    assert num_ent.native_max_value == 50.0
-
-    # Simulate HA RestoreEntity restoring previous value of 12
-    num_ent._mock_last_state = SimpleNamespace(state="12")
+    assert coord.engine.max_rooms == 12
+    assert max_sensor.native_value == 12
 
     async def run() -> None:
-        await num_ent.async_added_to_hass()
-        assert coord.engine.max_rooms == 12
-        assert num_ent.native_value == 12.0
-
-        await num_ent.async_set_native_value(3.0)
+        await coord.async_set_max_rooms(3)
         assert coord.engine.max_rooms == 3
+        assert max_sensor.native_value == 3
 
-        room, _s1, _ht = coord.engine.create_room(
-            host_session_token="h1", host_nickname="Alice", pack_ids=["general_knowledge_en"]
+        pub_room, _s1, _ht = coord.engine.create_room(
+            host_session_token="h1",
+            host_nickname="Alice",
+            pack_ids=["general_knowledge_en"],
+            visibility="public",
         )
-        coord.engine.join_room(room.code, session_token="p2", nickname="Bob")
-        assert games_sensor.native_value == 1
-        assert room.code in games_sensor.extra_state_attributes["room_codes"]
-        assert players_sensor.native_value == 2
-        assert players_sensor.extra_state_attributes["by_room"][room.code] == 2
+        coord.engine.join_room(pub_room.code, session_token="p2", nickname="Bob")
+
+        priv_room, _s3, _ht2 = coord.engine.create_room(
+            host_session_token="h2",
+            host_nickname="SecretHost",
+            pack_ids=["general_knowledge_en"],
+            visibility="private",
+        )
+
+        # Total counts include both public and private rooms, while room_codes/rooms/by_room redact private rooms
+        assert games_sensor.native_value == 2
+        assert games_sensor.extra_state_attributes["public_room_count"] == 1
+        assert games_sensor.extra_state_attributes["private_room_count"] == 1
+        assert games_sensor.extra_state_attributes["room_codes"] == [pub_room.code]
+        assert priv_room.code not in games_sensor.extra_state_attributes["room_codes"]
+
+        assert players_sensor.native_value == 3
+        assert players_sensor.extra_state_attributes["by_room"] == {pub_room.code: 2}
+        assert priv_room.code not in players_sensor.extra_state_attributes["by_room"]
 
     asyncio.run(run())

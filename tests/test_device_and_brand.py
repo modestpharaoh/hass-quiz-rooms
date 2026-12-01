@@ -11,10 +11,10 @@ from PIL import Image
 
 from custom_components.quizrooms.const import DOMAIN, VERSION
 from custom_components.quizrooms.coordinator import QuizRoomsCoordinator
-from custom_components.quizrooms.number import QuizRoomsMaxRoomsNumber
 from custom_components.quizrooms.sensor import (
     QuizRoomsActiveGamesSensor,
     QuizRoomsActivePlayersSensor,
+    QuizRoomsMaxRoomsSensor,
 )
 from custom_components.quizrooms.views import (
     QuizRoomsAssetsView,
@@ -33,7 +33,7 @@ def test_all_entities_grouped_under_single_service_device(tmp_path: Path) -> Non
     )
     entry = SimpleNamespace(entry_id="quizrooms_entry_42")
 
-    max_rooms = QuizRoomsMaxRoomsNumber(coord, entry)
+    max_rooms = QuizRoomsMaxRoomsSensor(coord, entry)
     active_games = QuizRoomsActiveGamesSensor(coord, entry)
     active_players = QuizRoomsActivePlayersSensor(coord, entry)
 

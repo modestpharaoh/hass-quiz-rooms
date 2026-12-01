@@ -1,4 +1,4 @@
-"""Sensor entities for active QuizRooms games, players, daily playtime, schedule, and packs."""
+"""Read-only sensor entities for QuizRooms games, players, playtime, TV, stage, and diagnostics."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import AUDIENCE_KIDS, DOMAIN
+from .const import AUDIENCE_KIDS, DOMAIN, THEME_AUTO, VISIBILITY_PUBLIC
 from .coordinator import QuizRoomsCoordinator, build_device_info
 
 
@@ -24,7 +24,7 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up QuizRooms sensor entities."""
+    """Set up QuizRooms read-only sensor entities."""
     coordinator: QuizRoomsCoordinator = hass.data[DOMAIN]["coordinator"]
     async_add_entities(
         [
@@ -32,6 +32,9 @@ async def async_setup_entry(
             QuizRoomsActivePlayersSensor(coordinator, entry),
             QuizRoomsDailyPlaytimeSensor(coordinator, entry),
             QuizRoomsNextScheduleChangeSensor(coordinator, entry),
+            QuizRoomsStageRoomSensor(coordinator, entry),
+            QuizRoomsTVStatusSensor(coordinator, entry),
+            QuizRoomsMaxRoomsSensor(coordinator, entry),
             QuizRoomsInstalledPacksSensor(coordinator, entry),
         ]
     )
@@ -56,7 +59,7 @@ class _QuizRoomsBaseSensor(SensorEntity):
 
 
 class QuizRoomsActiveGamesSensor(_QuizRoomsBaseSensor):
-    """Reports count of active rooms plus room codes and statuses in attributes."""
+    """Reports total active rooms plus public room summaries (private room codes are redacted)."""
 
     _attr_translation_key = "active_games"
     _attr_icon = "mdi:gamepad-variant"
@@ -72,16 +75,19 @@ class QuizRoomsActiveGamesSensor(_QuizRoomsBaseSensor):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        rooms = self._coordinator.engine.serialize_admin_rooms()
+        all_rooms = self._coordinator.engine.serialize_admin_rooms()
+        public_rooms = [r for r in all_rooms if r.get("visibility") == VISIBILITY_PUBLIC]
         return {
             "max_rooms": self._coordinator.engine.max_rooms,
-            "room_codes": [r["code"] for r in rooms],
-            "rooms": rooms,
+            "public_room_count": len(public_rooms),
+            "private_room_count": len(all_rooms) - len(public_rooms),
+            "room_codes": [r["code"] for r in public_rooms],
+            "rooms": public_rooms,
         }
 
 
 class QuizRoomsActivePlayersSensor(_QuizRoomsBaseSensor):
-    """Reports total connected players across all active QuizRooms rooms."""
+    """Reports total connected players across all rooms (per-room map hides private room codes)."""
 
     _attr_translation_key = "active_players"
     _attr_icon = "mdi:account-group"
@@ -100,6 +106,7 @@ class QuizRoomsActivePlayersSensor(_QuizRoomsBaseSensor):
         by_room = {
             code: sum(1 for p in room.players.values() if p.connected)
             for code, room in self._coordinator.engine.rooms.items()
+            if room.settings.visibility == VISIBILITY_PUBLIC
         }
         return {"by_room": by_room}
 
@@ -160,6 +167,112 @@ class QuizRoomsNextScheduleChangeSensor(_QuizRoomsBaseSensor):
             "next_action": action,
             "reason": snap.reason,
             "state_detail": snap.state_detail,
+        }
+
+
+class QuizRoomsStageRoomSensor(_QuizRoomsBaseSensor):
+    """Read-only status of the currently armed Stage Room (masks private room join codes)."""
+
+    _attr_translation_key = "stage_room"
+    _attr_icon = "mdi:auto-fix"
+    _attr_state_class = None
+
+    def __init__(self, coordinator: QuizRoomsCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator, entry)
+        self._attr_unique_id = f"{entry.entry_id}_stage_room_state"
+        self.entity_id = "sensor.quizrooms_stage_room"
+
+    @property
+    def native_value(self) -> str:
+        code = self._coordinator.stage_room_code
+        if not code:
+            return "None"
+        room = self._coordinator.engine.get_room(code)
+        if room is not None and room.settings.visibility != VISIBILITY_PUBLIC:
+            return "Private"
+        return code
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        code = self._coordinator.stage_room_code
+        room = self._coordinator.engine.get_room(code) if code else None
+        is_private = bool(room is not None and room.settings.visibility != VISIBILITY_PUBLIC)
+        cfg = self._coordinator.stage_director.config
+        suspended = bool(
+            code and cfg.suspend_on_tv_overview and not self._coordinator.is_room_tv_followed(code)
+        )
+        return {
+            "armed": bool(code),
+            "is_private": is_private,
+            "room_name": None if (room is None or is_private) else room.settings.room_name,
+            "phase": room.phase if room is not None else None,
+            "round": (room.current_index + 1) if (room is not None and room.current_index >= 0) else 0,
+            "total_rounds": len(room.questions) if room is not None else 0,
+            "suspended": suspended,
+            "auto_return_at_ms": (
+                int(self._coordinator._stage_auto_return_at * 1000)
+                if self._coordinator._stage_auto_return_at is not None
+                else None
+            ),
+        }
+
+
+class QuizRoomsTVStatusSensor(_QuizRoomsBaseSensor):
+    """Read-only TV Dashboard mode, theme, and followed room status (redacts private rooms)."""
+
+    _attr_translation_key = "tv_status"
+    _attr_icon = "mdi:television-play"
+    _attr_state_class = None
+
+    def __init__(self, coordinator: QuizRoomsCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator, entry)
+        self._attr_unique_id = f"{entry.entry_id}_tv_status"
+        self.entity_id = "sensor.quizrooms_tv_status"
+
+    @property
+    def native_value(self) -> str:
+        return str(self._coordinator.tv_state.mode)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        code = self._coordinator.tv_state.room_code
+        room = self._coordinator.engine.get_room(code) if code else None
+        room_is_private = bool(room is not None and room.settings.visibility != VISIBILITY_PUBLIC)
+        stage_code = self._coordinator.stage_room_code
+        stage_room = self._coordinator.engine.get_room(stage_code) if stage_code else None
+        stage_is_private = bool(
+            stage_room is not None and stage_room.settings.visibility != VISIBILITY_PUBLIC
+        )
+        return {
+            "room_code": None if room_is_private else code,
+            "room_is_private": room_is_private,
+            "room_name": None if (room is None or room_is_private) else room.settings.room_name,
+            "theme": self._coordinator.tv_state.theme or THEME_AUTO,
+            "stage_room_code": None if stage_is_private else stage_code,
+        }
+
+
+class QuizRoomsMaxRoomsSensor(_QuizRoomsBaseSensor):
+    """Read-only diagnostic sensor reporting configured maximum concurrent rooms."""
+
+    _attr_translation_key = "max_rooms"
+    _attr_icon = "mdi:door-open"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator: QuizRoomsCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator, entry)
+        self._attr_unique_id = f"{entry.entry_id}_max_rooms_state"
+        self.entity_id = "sensor.quizrooms_max_rooms"
+
+    @property
+    def native_value(self) -> int:
+        return int(self._coordinator.engine.max_rooms)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {
+            "active_rooms": self._coordinator.engine.active_room_count,
+            "can_create_room": self._coordinator.engine.active_room_count < self._coordinator.engine.max_rooms,
         }
 
 

@@ -539,9 +539,8 @@ class QuizRoomsAdminPanel extends HTMLElement {
 
   async _setMaxRooms(val) {
     try {
-      await this._hass.callService("number", "set_value", {
-        entity_id: "number.quizrooms_max_rooms",
-        value: Number(val),
+      await this._hass.callService("quizrooms", "configure_server", {
+        max_rooms: Number(val),
       });
       this._setBanner(`Max rooms updated to ${val}.`, false);
       await this._fetchState();
@@ -552,8 +551,8 @@ class QuizRoomsAdminPanel extends HTMLElement {
 
   async _reloadPacks() {
     try {
-      await this._hass.callService("button", "press", {
-        entity_id: "button.quizrooms_reload_packs",
+      await this._hass.callService("quizrooms", "configure_server", {
+        reload_packs: true,
       });
       this._packPreviewCache = {};
       this._setBanner("Trivia packs reloaded from disk.", false);

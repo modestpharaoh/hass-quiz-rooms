@@ -31,6 +31,7 @@ from .const import (
     CONF_ALLOW_EXTERNAL_ACCESS,
     CONF_ALLOWED_SUBNETS,
     CONF_CUSTOM_LAN_BASE_URL,
+    CONF_MAX_ROOMS,
     CONF_STAGE_EFFECTS,
     COUNTDOWN_WARNING_SECONDS,
     CUSTOM_PACKS_REL_DIR,
@@ -263,6 +264,13 @@ class QuizRoomsCoordinator:
         raw_url = str(options.get(CONF_CUSTOM_LAN_BASE_URL, DEFAULT_CUSTOM_LAN_BASE_URL) or "").strip()
         self.custom_lan_base_url = raw_url.rstrip("/")
 
+        if CONF_MAX_ROOMS in options and not self._persisting_options:
+            raw_max = options.get(CONF_MAX_ROOMS)
+            if not isinstance(raw_max, bool) and raw_max is not None:
+                try:
+                    self.engine.set_max_rooms(int(raw_max))
+                except (TypeError, ValueError):
+                    pass
         if CONF_STAGE_EFFECTS in options and not self._persisting_options:
             self.stage_director.update_config(options.get(CONF_STAGE_EFFECTS) or {})
         schedule_updated_externally = False
@@ -305,11 +313,20 @@ class QuizRoomsCoordinator:
         """Return True iff an HA Admin explicitly armed Stage Effects for this room."""
         return bool(self.stage_room_code and self.stage_room_code == code)
 
-    def serialize_tv_state(self) -> dict[str, Any]:
+    def serialize_tv_state(self, *, redact_private: bool = False) -> dict[str, Any]:
         """Return synchronized TV state enriched with active Stage Room & auto-return metadata."""
         cfg = self.stage_director.config
         data = self.tv_state.to_dict()
-        data["stage_room_code"] = self.stage_room_code
+        stage_code = self.stage_room_code
+        if redact_private:
+            cur_code = data.get("room_code")
+            cur_room = self.engine.get_room(cur_code) if cur_code else None
+            if cur_room is not None and cur_room.settings.visibility != VISIBILITY_PUBLIC:
+                data["room_code"] = None
+            st_room = self.engine.get_room(stage_code) if stage_code else None
+            if st_room is not None and st_room.settings.visibility != VISIBILITY_PUBLIC:
+                stage_code = None
+        data["stage_room_code"] = stage_code
         data["stage_allow_overview"] = bool(cfg.allow_tv_overview_while_staged)
         data["stage_suspend_on_overview"] = bool(cfg.suspend_on_tv_overview)
         data["stage_auto_return_enabled"] = bool(cfg.auto_return_enabled)
@@ -446,6 +463,9 @@ class QuizRoomsCoordinator:
             )
 
         updated = self.stage_director.update_config(raw_config)
+        if self.stage_room_code and self.engine.get_room(self.stage_room_code) is None:
+            self.stage_room_code = None
+            self._cancel_stage_auto_return()
         if not updated["enabled"]:
             self.stage_room_code = None
             self._cancel_stage_auto_return()
@@ -460,6 +480,9 @@ class QuizRoomsCoordinator:
                     is_admin=True,
                 )
             else:
+                if self.stage_director.config.suspend_on_tv_overview:
+                    self.stage_director.cancel_active_effects()
+                    self.stage_director.schedule_restore_lights(0.0)
                 self._schedule_stage_auto_return()
 
         # Persist inside ConfigEntry options so settings survive HA restarts
@@ -891,15 +914,24 @@ class QuizRoomsCoordinator:
     async def broadcast_availability_update(self, *, include_packs: bool = False) -> None:
         """Push live availability_update to all connected /play and /tv WebSocket clients."""
         snap = self.get_availability()
-        payload: dict[str, Any] = {
-            "type": "availability_update",
-            "availability": snap.to_dict(),
-            "lobby": self.serialize_public_lobby_filtered(),
-            "tv": self.serialize_tv_state(),
-        }
-        if include_packs:
-            payload["packs"] = [p.to_summary() for p in self.pack_registry.list_packs()]
-        tasks = [self._safe_send(client, payload) for client in list(self._ws_clients)]
+        avail_dict = snap.to_dict()
+        lobby_dict = self.serialize_public_lobby_filtered()
+        tv_full = self.serialize_tv_state(redact_private=False)
+        tv_redacted = self.serialize_tv_state(redact_private=True)
+        packs_summary = (
+            [p.to_summary() for p in self.pack_registry.list_packs()] if include_packs else None
+        )
+        tasks = []
+        for client in list(self._ws_clients):
+            payload: dict[str, Any] = {
+                "type": "availability_update",
+                "availability": avail_dict,
+                "lobby": lobby_dict,
+                "tv": tv_full if client.role == "tv" else tv_redacted,
+            }
+            if packs_summary is not None:
+                payload["packs"] = packs_summary
+            tasks.append(self._safe_send(client, payload))
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
 
@@ -1348,7 +1380,8 @@ class QuizRoomsCoordinator:
                 try:
                     res = close_fn()
                     if asyncio.iscoroutine(res):
-                        asyncio.create_task(res)
+                        close_task = asyncio.create_task(res)
+                        close_task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
                 except Exception:
                     pass
 
@@ -1448,6 +1481,17 @@ class QuizRoomsCoordinator:
 
     async def async_set_max_rooms(self, value: int) -> int:
         new_val = self.engine.set_max_rooms(value)
+        if self._entry is not None:
+            config_entries = getattr(self.hass, "config_entries", None)
+            updater = getattr(config_entries, "async_update_entry", None) if config_entries else None
+            if callable(updater):
+                new_options = dict(getattr(self._entry, "options", {}) or {})
+                new_options[CONF_MAX_ROOMS] = int(new_val)
+                self._persisting_options = True
+                try:
+                    updater(self._entry, options=new_options)
+                finally:
+                    self._persisting_options = False
         await self.broadcast_lobby_and_tv()
         self.notify_entities()
         return new_val
@@ -1525,7 +1569,14 @@ class QuizRoomsCoordinator:
                 ):
                     self.stage_director.cancel_active_effects()
                     self.stage_director.schedule_restore_lights(0.0)
-            if self.stage_room_code is not None:
+            if (
+                self.stage_room_code is not None
+                and (
+                    prev_mode != TV_MODE_OVERVIEW
+                    or self._stage_auto_return_task is None
+                    or self._stage_auto_return_task.done()
+                )
+            ):
                 self._schedule_stage_auto_return()
         await self.broadcast_tv_mode()
         self.notify_entities()

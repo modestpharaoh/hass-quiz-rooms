@@ -682,7 +682,8 @@ class QuizRoomsWebSocketView(_QuizRoomsBaseView):
                 ):
                     followed_room = None
 
-            # Push initial snapshot on connect (includes followed room atomically for TV)
+            # Push initial snapshot on connect (includes followed room atomically for TV;
+            # redacts private TV/Stage room codes for non-TV lobby/room sockets)
             await ws.send_json(
                 {
                     "type": "hello",
@@ -691,7 +692,7 @@ class QuizRoomsWebSocketView(_QuizRoomsBaseView):
                     "lobby": self.coordinator.serialize_public_lobby_filtered(),
                     "packs": [p.to_summary() for p in self.coordinator.pack_registry.list_packs()],
                     "avatars": list_preset_catalog(self.coordinator.engine.get_taken_preset_avatars()),
-                    "tv": self.coordinator.serialize_tv_state(),
+                    "tv": self.coordinator.serialize_tv_state(redact_private=(role != "tv")),
                     "availability": avail_snap.to_dict(),
                     "room": (
                         self.coordinator.engine.serialize_room_state(followed_room, for_session_token=None)
@@ -1325,6 +1326,7 @@ class QuizRoomsAdminPackImportView(_QuizRoomsBaseView):
             )
 
         await self.coordinator.broadcast_lobby_and_tv(include_packs=True)
+        self.coordinator.notify_entities()
         return web.json_response({"ok": True, "pack": pack.to_summary()}, status=201)
 
 
@@ -1415,6 +1417,7 @@ class QuizRoomsAdminPackDeleteView(_QuizRoomsBaseView):
 
         self.coordinator.prune_unused_pinned_media()
         await self.coordinator.broadcast_lobby_and_tv(include_packs=True)
+        self.coordinator.notify_entities()
         return web.json_response({"ok": True, "deleted": pack_id})
 
 

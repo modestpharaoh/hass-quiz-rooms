@@ -1,6 +1,6 @@
 [project]
 name = "hass-quiz-rooms"
-version = "1.6.0"
+version = "2.0.0"
 description = "Local-first multi-room confidence-wagering trivia game for Home Assistant"
 license = { file = "LICENSE" }
 requires-python = ">=3.12"
