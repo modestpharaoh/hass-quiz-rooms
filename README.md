@@ -5,6 +5,14 @@
 <h1 align="center">QuizRooms for Home Assistant</h1>
 
 <p align="center">
+  <a href="https://github.com/hacs/integration"><img src="https://img.shields.io/badge/HACS-Default-41BDF5.svg?style=for-the-badge" alt="HACS Default" /></a>
+  <a href="https://github.com/modestpharaoh/hass-quiz-rooms/releases"><img src="https://img.shields.io/github/v/release/modestpharaoh/hass-quiz-rooms?style=for-the-badge&color=success" alt="GitHub Release" /></a>
+  <a href="https://github.com/modestpharaoh/hass-quiz-rooms/blob/main/LICENSE"><img src="https://img.shields.io/github/license/modestpharaoh/hass-quiz-rooms?style=for-the-badge" alt="License" /></a>
+  <a href="https://www.home-assistant.io/"><img src="https://img.shields.io/badge/Home%20Assistant-2024.12%2B-41BDF5.svg?style=for-the-badge&logo=home-assistant" alt="Home Assistant" /></a>
+  <a href="https://buymeacoffee.com/modestpharaoh"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black" alt="Buy Me a Coffee" /></a>
+</p>
+
+<p align="center">
   <strong>Local-first, multi-room confidence-wagering party trivia &amp; Early Learner Mode for Home Assistant</strong><br/>
   Zero external CDNs · Zero Python dependencies · 61 built-in packs (4,299 questions) · 24 Early Learner Packs · Full English &amp; Arabic/RTL · 16:9 Smart TV Studio · TV-Synced Smart-Home Stage Effects
 </p>
@@ -16,6 +24,7 @@
 If **QuizRooms** brings fun to your family game nights, living room TV, or Home Assistant setup, please consider **giving this repository a ⭐ Star on GitHub**!
 
 - ⭐ **Star [modestpharaoh/hass-quiz-rooms](https://github.com/modestpharaoh/hass-quiz-rooms)** — it helps other Home Assistant enthusiasts discover the project and motivates continued development and new trivia packs.
+- ☕ **Support my work:** [Buy Me a Coffee](https://buymeacoffee.com/modestpharaoh) — if you'd like to support ongoing development and new packs.
 - 💡 **Share ideas & custom packs** — open an [Issue](https://github.com/modestpharaoh/hass-quiz-rooms/issues) to suggest trivia pack themes, Smart TV improvements, or language additions.
 - 🐛 **Report bugs** — include your Home Assistant version, device/TV browser, and steps to reproduce.
 
@@ -128,11 +137,16 @@ The same local UI your household actually uses: a phone in hand, a 16:9 TV on th
 
 ## Installation (HACS)
 
-1. Open **HACS → Integrations → Menu (`⋮`) → Custom repositories**.
-2. Add `https://github.com/modestpharaoh/hass-quiz-rooms` with category **Integration**.
-3. Install **QuizRooms** and restart Home Assistant.
-4. Go to **Settings → Devices & Services → Add Integration → QuizRooms**.
-5. Optional: Click **Configure** on the QuizRooms integration card anytime to update network options dynamically (no restart required).
+<p align="left">
+  <a href="https://my.home-assistant.io/redirect/hacs_repository/?owner=modestpharaoh&repository=hass-quiz-rooms&category=integration" target="_blank" rel="noreferrer noopener"><img src="https://my.home-assistant.io/badges/hacs_repository.svg" alt="Open your Home Assistant instance and open a repository inside the Home Assistant Community Store." /></a>
+  <a href="https://my.home-assistant.io/redirect/config_flow_start/?domain=quizrooms" target="_blank" rel="noreferrer noopener"><img src="https://my.home-assistant.io/badges/config_flow_start.svg" alt="Open your Home Assistant instance and start setting up a new integration." /></a>
+</p>
+
+1. Click **Open HACS Repository** above (or open **HACS → Integrations → Explore & Download Repositories** and search for **QuizRooms**).
+   - *If using as a custom repository:* **HACS → Integrations → Menu (`⋮`) → Custom repositories** → add `https://github.com/modestpharaoh/hass-quiz-rooms` with category **Integration**.
+2. Install **QuizRooms** and restart Home Assistant.
+3. Click **Add Integration to Home Assistant** above (or go to **Settings → Devices & Services → Add Integration → QuizRooms**).
+4. Optional: Click **Configure** on the QuizRooms integration card anytime to update network options dynamically (no restart required).
 
 ---
 
@@ -477,3 +491,11 @@ Bundled third-party open-source assets (flag SVGs, country map silhouettes, bran
   - See [docs/THIRD_PARTY_LICENSES.md](docs/THIRD_PARTY_LICENSES.md) for full license texts and notices.
 
 If you enjoy **QuizRooms**, don't forget to **⭐ star the repo** on GitHub!
+
+---
+
+## ☕ Support My Work
+
+If **QuizRooms** brings fun to your home, consider supporting ongoing development and new trivia packs:
+
+<a href="https://buymeacoffee.com/modestpharaoh" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" height="45" /></a>
